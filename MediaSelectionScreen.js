@@ -116,7 +116,7 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
       return (
         <TouchableOpacity style={styles.mediaSelector} onPress={handleSelectMedia}>
           <View style={styles.mediaPlaceholder}>
-            <Ionicons name="images" size={48} color={colors.textTertiary} />
+            <Ionicons name="image-outline" size={48} color={colors.textPrimary} />
             <Text style={styles.mediaPlaceholderText}>
               Tap to select photos, videos, or audio
             </Text>
@@ -155,17 +155,16 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
         <View style={styles.mediaContainer}>
           {renderMediaPreview()}
         </View>
+      </View>
 
-        {/* Camera Button */}
+      {/* Footer with Camera and Save Buttons */}
+      <View style={styles.footer}>
         <Button
           variant="secondary"
           title="Use camera"
           onPress={handleUseCamera}
+          style={styles.cameraButton}
         />
-      </View>
-
-      {/* Save Button */}
-      <View style={styles.footer}>
         <Button variant="primary" title="Save" onPress={handleSave} />
       </View>
     </SafeAreaView>
@@ -196,22 +195,31 @@ const styles = StyleSheet.create({
   },
   mediaSelector: {
     width: '100%',
-    height: 200,
     borderWidth: 2,
-    borderColor: colors.border,
+    borderColor: 'rgba(0, 0, 0, 0.2)',
     borderStyle: 'dashed',
     borderRadius: 12,
-    backgroundColor: colors.white,
+    backgroundColor: 'transparent',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingVertical: 64,
   },
   mediaPlaceholder: {
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iconCircle: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: colors.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
   mediaPlaceholderText: {
     fontSize: 16,
-    color: colors.textTertiary,
+    color: colors.textPrimary,
     marginTop: 12,
     textAlign: 'center',
   },
@@ -239,5 +247,8 @@ const styles = StyleSheet.create({
   footer: {
     paddingHorizontal: 20,
     paddingBottom: 20,
+  },
+  cameraButton: {
+    marginBottom: 12,
   },
 }); 

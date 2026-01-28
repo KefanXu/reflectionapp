@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from './AuthContext';
 import { OnboardingProvider, useOnboarding } from './OnboardingContext';
+import { PhaseProvider } from './PhaseContext';
 import { setLogoutCallback } from './utils/api';
 import LoginScreen from './LoginScreen';
 import DashboardScreen from './DashboardScreen';
@@ -41,7 +42,8 @@ function AppContent() {
   }
 
   // Check if user has completed onboarding
-  if (user && !user.onboardingComplete) {
+  // Skip onboarding if user.onboardingComplete is true
+  if (isAuthenticated && user && !user.onboardingComplete && !onboardingComplete) {
     return <OnboardingFlow />;
   }
 
@@ -53,7 +55,9 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <AuthProvider>
         <OnboardingProvider>
-          <AppContent />
+          <PhaseProvider>
+            <AppContent />
+          </PhaseProvider>
         </OnboardingProvider>
       </AuthProvider>
     </GestureHandlerRootView>

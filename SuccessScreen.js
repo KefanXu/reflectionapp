@@ -18,15 +18,18 @@ export default function SuccessScreen({ onBackToDashboard, onEditResponse }) {
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
-      
+
       {/* Header */}
       <View style={styles.header}>
-        <Logo size="medium" color="#374151" />
-        
-        <View style={styles.userSection}>
-          <Text style={styles.userName}>John</Text>
-          <Ionicons name="chevron-down" size={16} color="#374151" />
-        </View>
+        <TouchableOpacity style={styles.headerButton} onPress={onBackToDashboard}>
+          <Ionicons name="arrow-back" size={28} color={colors.textPrimary} />
+        </TouchableOpacity>
+
+        <Logo size="small" />
+
+        <TouchableOpacity style={styles.headerButton} onPress={onBackToDashboard}>
+          <Ionicons name="close" size={28} color={colors.textPrimary} />
+        </TouchableOpacity>
       </View>
 
       {/* Main Content */}
@@ -64,15 +67,10 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 0) + 16 : 16,
   },
-  userSection: {
-    flexDirection: 'row',
+  headerButton: {
+    padding: 4,
+    width: 40,
     alignItems: 'center',
-  },
-  userName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.textSecondary,
-    marginRight: 4,
   },
   content: {
     flex: 1,

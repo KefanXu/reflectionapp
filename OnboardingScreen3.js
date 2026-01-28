@@ -12,26 +12,45 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import { useOnboarding } from './OnboardingContext';
+import { usePreferencesEdit } from './PreferencesEditFlow';
 import Logo from './components/Logo';
 import Button from './components/Button';
 import colors from './constants/colors';
 
 export default function OnboardingScreen3({ onNext, onBack }) {
-  const [selectedTime, setSelectedTime] = useState({ hours: 21, minutes: 0 });
+  // Try to get context from preferences edit first (more specific), then fall back to onboarding
+  const preferencesEditContext = usePreferencesEdit();
+  const onboardingContext = useOnboarding();
+
+  // Use preferences edit context if it's the real one (has the flag)
+  const onboarding = preferencesEditContext.isPreferencesEdit ? preferencesEditContext : onboardingContext;
+
+  const existingReminderTime = onboarding?.preferences?.reminderTime;
+
+  // Check if reminderTime is valid (has hour and minute properties)
+  const hasValidReminderTime = existingReminderTime &&
+                                 typeof existingReminderTime.hour === 'number' &&
+                                 typeof existingReminderTime.minute === 'number';
+
+  const [selectedTime, setSelectedTime] = useState({
+    hours: hasValidReminderTime ? existingReminderTime.hour : 21,
+    minutes: hasValidReminderTime ? existingReminderTime.minute : 0
+  });
+  // Always default to enabled (true) so user can set a reminder time
+  // Only disable if user clicks "Do not remind me"
   const [reminderEnabled, setReminderEnabled] = useState(true);
-  const { updatePreferences } = useOnboarding();
+  const { updatePreferences } = onboarding;
 
   const handleNext = () => {
-    // Save the selected time and reminder preference
-    updatePreferences({ 
-      reminderTime: selectedTime,
-      reminderEnabled: reminderEnabled,
-    });
+    const reminderTime = reminderEnabled ? { hour: selectedTime.hours, minute: selectedTime.minutes } : null;
+    updatePreferences({ reminderTime });
     onNext();
   };
 
   const handleSkipReminder = () => {
-    setReminderEnabled(false);
+    // Disable reminder and save null, then move to next screen
+    updatePreferences({ reminderTime: null });
+    onNext();
   };
 
   const incrementHours = () => {
@@ -232,7 +251,7 @@ const styles = StyleSheet.create({
   },
   heading: {
     fontSize: 28,
-    fontWeight: 'bold',
+    fontWeight: '700',
     color: colors.textPrimary,
     marginBottom: 16,
   },
@@ -266,20 +285,23 @@ const styles = StyleSheet.create({
   },
   timeText: {
     fontSize: 48,
-    fontWeight: 'bold',
+    fontWeight: '700',
     color: colors.textPrimary,
     textAlign: 'center',
   },
   timeSeparator: {
     fontSize: 48,
-    fontWeight: 'bold',
+    fontWeight: '700',
     color: colors.textPrimary,
     marginHorizontal: 20,
   },
   bottomContainer: {
     paddingHorizontal: 20,
+    paddingTop: 12,
     paddingBottom: 20,
     gap: 12,
     backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
 }); 

@@ -3,6 +3,9 @@ import { StyleSheet, Text, View, TouchableOpacity, Modal, TouchableWithoutFeedba
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import CalendarDay from './CalendarDay';
+import Button from './Button';
+import colors from '../constants/colors';
+import { usePhase } from '../PhaseContext';
 
 const CheckIcon = ({ color = '#111827', size = 16 }) => (
   <Svg width={size} height={size} viewBox="0 0 22 22" fill="none">
@@ -21,7 +24,9 @@ export default function ReflectionCalendar({
   reflectionInterval = 7, // Number of days between reflections (e.g., 7 for weekly)
   journalRecords = [], // Array of journal records from API
   onMonthChange, // Callback when month changes: (year, month) => void
+  onJournalAction, // Callback when user wants to journal: (date, isEdit) => void
 }) {
+  const { isPhase2Enabled } = usePhase();
   const [monthOffset, setMonthOffset] = useState(0); // 0 = current month, -1 = prev month, +1 = next month
   const [selectedDate, setSelectedDate] = useState(null); // {dayNumber, month, year, isCompleted, isReflectionDay}
   // Get current date info
@@ -287,18 +292,22 @@ export default function ReflectionCalendar({
                 )}
 
                 {/* Action button */}
-                <TouchableOpacity
-                  style={styles.tooltipButton}
+                <Button
+                  variant="primary"
+                  title={selectedDate && selectedDate.isCompleted ? 'Edit response' : 'Add a journal'}
                   onPress={() => {
+                    const isEdit = selectedDate?.isCompleted || false;
                     handleCloseTooltip();
-                    // TODO: Add navigation logic here
-                    console.log(selectedDate?.isCompleted ? 'Edit response' : 'Add journal', selectedDate);
+
+                    // Call the parent callback to handle journaling
+                    if (onJournalAction) {
+                      onJournalAction(selectedDate, isEdit);
+                    } else {
+                      console.log(isEdit ? 'Edit response' : 'Add journal', selectedDate);
+                    }
                   }}
-                >
-                  <Text style={styles.tooltipButtonText}>
-                    {selectedDate && selectedDate.isCompleted ? 'Edit response' : 'Add a journal'}
-                  </Text>
-                </TouchableOpacity>
+                  style={styles.tooltipButton}
+                />
               </View>
             </TouchableWithoutFeedback>
           </View>
@@ -400,10 +409,10 @@ const styles = StyleSheet.create({
     shadowColor: '#000',
     shadowOffset: {
       width: 0,
-      height: 4,
+      height: 6,
     },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    shadowOpacity: 0.1,
+    shadowRadius: 0,
     elevation: 8,
     position: 'relative',
   },
@@ -448,16 +457,6 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   tooltipButton: {
-    backgroundColor: '#6366F1',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    alignItems: 'center',
     marginTop: 4,
-  },
-  tooltipButtonText: {
-    color: 'white',
-    fontSize: 15,
-    fontWeight: '600',
   },
 });

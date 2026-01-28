@@ -1,8 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Base API URL - update this to match your backend
-// const API_BASE_URL = 'http://192.168.2.15:8000/api';
-const API_BASE_URL = 'http://192.168.29.194:8000/api';
+export const API_BASE_URL = 'http://192.168.2.15:8000/api';
+// export const API_BASE_URL = 'http://192.168.29.194:8000/api';
 
 // Logout callback - will be set by the app
 let logoutCallback = null;
@@ -217,10 +217,31 @@ export const createJournalEntry = async (journalData) => {
  * @returns {Promise<object>} - The updated journal record
  */
 export const updateJournalEntry = async (journalId, journalData) => {
-  return await apiRequest(`/journal/${journalId}`, {
-    method: 'PUT',
-    body: JSON.stringify(journalData),
-  });
+  console.log('updateJournalEntry called with id:', journalId, 'data:', JSON.stringify(journalData, null, 2));
+
+  // Get token for debugging
+  const token = await AsyncStorage.getItem('jwt_token');
+  console.log('Update request auth token present:', !!token);
+
+  const startTime = Date.now();
+
+  try {
+    const result = await apiRequest(`/journal/update/${journalId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(journalData),
+    });
+
+    const endTime = Date.now();
+    console.log('updateJournalEntry completed in', endTime - startTime, 'ms');
+    console.log('updateJournalEntry response:', JSON.stringify(result, null, 2));
+
+    return result;
+  } catch (error) {
+    const endTime = Date.now();
+    console.error('updateJournalEntry failed in', endTime - startTime, 'ms');
+    console.error('updateJournalEntry error:', error);
+    throw error;
+  }
 };
 
 /**
@@ -273,6 +294,25 @@ export const fetchActiveScale = async () => {
     if (error.status === 404) {
       return null;
     }
+    throw error;
+  }
+};
+
+/**
+ * Fetches a specific reporting scale by ID
+ * @param {string} scaleId - The scale ID
+ * @returns {Promise<object>} - The scale object
+ */
+export const fetchScaleById = async (scaleId) => {
+  try {
+    console.log('fetchScaleById called with id:', scaleId);
+    const data = await apiRequest(`/scale/${scaleId}`, {
+      method: 'GET',
+    });
+    console.log('fetchScaleById response:', JSON.stringify(data, null, 2));
+    return data;
+  } catch (error) {
+    console.error('fetchScaleById error:', error);
     throw error;
   }
 };
@@ -336,6 +376,28 @@ export const updateActiveScale = async (scaleId) => {
   console.log('updateActiveScale response:', JSON.stringify(result, null, 2));
 
   return result;
+};
+
+/**
+ * Updates user preferences
+ * @param {object} preferences - The preferences to update
+ * @param {string} preferences.journalFrequency - Journal frequency: 'daily', 'weekly', or 'custom'
+ * @param {object} preferences.customFrequency - Custom frequency settings (if journalFrequency is 'custom')
+ * @param {Array<number>} preferences.customFrequency.daysOfWeek - Days of the week (0=Sunday, 6=Saturday)
+ * @param {number} preferences.customFrequency.timesPerDay - Number of times per day
+ * @param {object} preferences.reminderTime - Reminder time settings
+ * @param {number} preferences.reminderTime.hour - Hour (0-23)
+ * @param {number} preferences.reminderTime.minute - Minute (0-59)
+ * @param {boolean} preferences.onboardingCompleted - Whether onboarding is completed
+ * @returns {Promise<object>} - The updated preferences
+ */
+export const updatePreferences = async (preferences) => {
+  console.log('updatePreferences called with:', preferences);
+
+  return await apiRequest('/auth/preferences', {
+    method: 'PATCH',
+    body: JSON.stringify(preferences),
+  });
 };
 
 /**

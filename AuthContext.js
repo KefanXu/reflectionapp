@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { API_BASE_URL } from './utils/api';
 
 const AuthContext = createContext();
 
@@ -45,7 +46,7 @@ export const AuthProvider = ({ children }) => {
       });
 
       // Create fetch promise
-      const fetchPromise = fetch('http://192.168.29.194:8000/api/auth/login', {
+      const fetchPromise = fetch(`${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -113,7 +114,7 @@ export const AuthProvider = ({ children }) => {
         id: data?.id || data?.userId || null,
         name: data?.name || null,
         email: data?.email || email,
-        onboardingComplete: data?.onboardingComplete || false,
+        onboardingComplete: data?.onboardingCompleted || data?.onboardingComplete || false,
       };
 
       await AsyncStorage.setItem('user_data', JSON.stringify(userData));

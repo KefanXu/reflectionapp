@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   visualizationWrapper: {
-    backgroundColor: colors.primaryLight,
+    backgroundColor: colors.trendVisualizationBackground,
     borderRadius: 8,
     paddingTop: 20,
     paddingBottom: 16,
@@ -132,19 +132,19 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   verticalLine: {
-    backgroundColor: colors.indigo100,
+    backgroundColor: colors.trendLineColor,
     borderRadius: 2,
   },
   dot: {
     position: 'absolute',
-    backgroundColor: colors.indigo500,
+    backgroundColor: colors.trendDotColor,
     borderRadius: 100,
     borderWidth: 2,
     borderColor: colors.white,
     shadowColor: colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.1,
+    shadowRadius: 0,
     elevation: 4,
   },
   dateLabel: {

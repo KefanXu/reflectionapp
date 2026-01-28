@@ -11,9 +11,11 @@ import {
   Platform,
   StatusBar,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from './AuthContext';
+import { usePhase } from './PhaseContext';
 import MoodJournalScreen from './MoodJournalScreen';
 import MoodDetailsScreen from './MoodDetailsScreen';
 import SuccessScreen from './SuccessScreen';
@@ -25,6 +27,7 @@ import WeeklyReviewQuestion4Screen from './WeeklyReviewQuestion4Screen';
 import WeeklyReviewCompletionScreen from './WeeklyReviewCompletionScreen';
 import ChangeReflectionScaleScreen from './ChangeReflectionScaleScreen';
 import OnboardingScreen4 from './OnboardingScreen4';
+import AccountSettingsScreen from './AccountSettingsScreen';
 import Logo from './components/Logo';
 import ScaleVisualizer from './components/ScaleVisualizer';
 import ScaleTrendVisualization from './components/ScaleTrendVisualization';
@@ -33,10 +36,11 @@ import ReflectionCalendar from './components/ReflectionCalendar';
 import Button from './components/Button';
 import colors from './constants/colors';
 import calendarData from './data/calendarData.json';
-import { fetchMonthJournals, createJournalEntry, fetchScaleReviews, fetchActiveScale } from './utils/api';
+import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById } from './utils/api';
 
 export default function DashboardScreen() {
   const { user, logout } = useAuth();
+  const { isPhase2Enabled } = usePhase();
   const [showMoodJournal, setShowMoodJournal] = useState(false);
   const [showMoodDetails, setShowMoodDetails] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -48,6 +52,7 @@ export default function DashboardScreen() {
   const [showWeeklyCompletion, setShowWeeklyCompletion] = useState(false);
   const [showChangeScale, setShowChangeScale] = useState(false);
   const [showCreateScale, setShowCreateScale] = useState(false);
+  const [showAccountSettings, setShowAccountSettings] = useState(false);
   const [createScaleSource, setCreateScaleSource] = useState(null); // Track where create scale was opened from
   const [weeklyReviewAnswers, setWeeklyReviewAnswers] = useState({
     question1: null,
@@ -58,6 +63,8 @@ export default function DashboardScreen() {
   const [moodValue, setMoodValue] = useState(null);
   const [moodData, setMoodData] = useState(null);
   const [showMenu, setShowMenu] = useState(false);
+  const [editingJournalId, setEditingJournalId] = useState(null); // Track if we're editing an existing journal
+  const [editingJournalData, setEditingJournalData] = useState(null); // Store the journal data being edited
 
   // API data state
   const [journalRecords, setJournalRecords] = useState([]);
@@ -246,9 +253,9 @@ export default function DashboardScreen() {
 
       // Prepare journal entry data matching the API schema
       const journalEntry = {
-        reportingScaleId: currentActiveScale._id,
+        reportingScaleId: editingJournalData?.reportingScaleId?._id || editingJournalData?.reportingScaleId || currentActiveScale._id,
         reportedValue: moodValue,
-        journalDate: new Date().toISOString(),
+        journalDate: editingJournalData?.journalDate || new Date().toISOString(),
         description: descriptionData || '',
         tags: tagData || [],
         mediaLinks: mediaData || [],
@@ -256,11 +263,21 @@ export default function DashboardScreen() {
         // drawing: drawingData,
       };
 
-      console.log('Submitting journal entry:', journalEntry);
+      console.log(editingJournalId ? 'Updating' : 'Creating', 'journal entry:', journalEntry);
 
-      // Submit to API
-      const result = await createJournalEntry(journalEntry);
-      console.log('Mood journal saved successfully:', result);
+      // Update or create based on whether we're editing
+      let result;
+      if (editingJournalId) {
+        result = await updateJournalEntry(editingJournalId, journalEntry);
+        console.log('Mood journal updated successfully:', result);
+      } else {
+        result = await createJournalEntry(journalEntry);
+        console.log('Mood journal saved successfully:', result);
+      }
+
+      // Clear edit state
+      setEditingJournalId(null);
+      setEditingJournalData(null);
 
       // Show success screen immediately
       setShowSuccess(true);
@@ -284,6 +301,9 @@ export default function DashboardScreen() {
   };
 
   const handleJournalMood = () => {
+    // Clear any edit state when starting a new journal
+    setEditingJournalId(null);
+    setEditingJournalData(null);
     setShowMoodJournal(true);
   };
 
@@ -293,12 +313,31 @@ export default function DashboardScreen() {
 
   const handleMoodJournalClose = () => {
     setShowMoodJournal(false);
+    // Clear edit state on close
+    setEditingJournalId(null);
+    setEditingJournalData(null);
   };
 
   const handleMoodJournalNext = (value) => {
     setMoodValue(value);
     setShowMoodJournal(false);
-    setShowMoodDetails(true);
+
+    // Phase 1: Skip mood details and submit directly
+    if (!isPhase2Enabled) {
+      // Create minimal mood data for Phase 1
+      const phase1Data = {
+        moodValue: value,
+        selectedOptions: {},
+        mediaData: null,
+        tagData: [],
+        descriptionData: '',
+        drawingData: null,
+      };
+      handleSubmitMoodJournal(phase1Data);
+    } else {
+      // Phase 2: Show mood details screen
+      setShowMoodDetails(true);
+    }
   };
 
   const handleMoodDetailsBack = () => {
@@ -309,6 +348,8 @@ export default function DashboardScreen() {
   const handleMoodDetailsClose = () => {
     setShowMoodDetails(false);
     setShowMoodJournal(false);
+    setEditingJournalId(null);
+    setEditingJournalData(null);
   };
 
   const handleMoodDetailsNext = (data) => {
@@ -322,6 +363,8 @@ export default function DashboardScreen() {
     setShowMoodJournal(false);
     setMoodValue(null);
     setMoodData(null);
+    setEditingJournalId(null);
+    setEditingJournalData(null);
   };
 
   const handleSuccessEditResponse = () => {
@@ -329,7 +372,7 @@ export default function DashboardScreen() {
     setShowMoodDetails(false);
     setMoodValue(null);
     setMoodData(null);
-    // Go back to mood journal screen to edit
+    // Go back to mood journal screen to edit (keep editing state)
     setShowMoodJournal(true);
   };
 
@@ -340,8 +383,7 @@ export default function DashboardScreen() {
 
   const handleAccountSettings = () => {
     setShowMenu(false);
-    // TODO: Navigate to account settings screen
-    console.log('Navigate to account settings');
+    setShowAccountSettings(true);
   };
 
   const handleWeeklyReview = () => {
@@ -557,6 +599,108 @@ export default function DashboardScreen() {
     await loadActiveScale();
   };
 
+  const handleAccountSettingsBack = () => {
+    setShowAccountSettings(false);
+  };
+
+  const handleCalendarJournalAction = async (date, isEdit) => {
+    console.log('Calendar journal action:', { date, isEdit, isPhase2Enabled });
+
+    if (isEdit) {
+      // Find the existing journal entry for this date
+      const selectedDate = new Date(date.year, date.month, date.dayNumber);
+      selectedDate.setHours(0, 0, 0, 0);
+
+      const existingJournal = journalRecords.find(record => {
+        const journalDate = new Date(record.journalDate);
+        journalDate.setHours(0, 0, 0, 0);
+        return journalDate.getTime() === selectedDate.getTime();
+      });
+
+      if (existingJournal) {
+        console.log('Found existing journal to edit:', existingJournal);
+
+        // Fetch the scale that was used for this journal
+        try {
+          let journalScale;
+          let scaleId;
+
+          // Get the scale ID from the journal
+          if (existingJournal.reportingScaleId && typeof existingJournal.reportingScaleId === 'object') {
+            // Backend populated the scale object
+            console.log('Scale already populated in journal');
+            journalScale = existingJournal.reportingScaleId;
+          } else if (existingJournal.reportingScaleId && typeof existingJournal.reportingScaleId === 'string') {
+            // Backend returned just the ID, fetch the full scale
+            scaleId = existingJournal.reportingScaleId;
+            console.log('Fetching scale by ID:', scaleId);
+            journalScale = await fetchScaleById(scaleId);
+            console.log('Fetched scale:', journalScale);
+          } else {
+            // No scale ID in journal - this shouldn't happen but handle it
+            console.error('No reportingScaleId found in journal');
+            Alert.alert(
+              'Error',
+              'Unable to load the scale used for this journal entry. Please try again or contact support.',
+              [{ text: 'OK' }]
+            );
+            return;
+          }
+
+          if (!journalScale) {
+            Alert.alert(
+              'Error',
+              'Failed to load the scale for this journal entry. Please try again.',
+              [{ text: 'OK' }]
+            );
+            return;
+          }
+
+          console.log('Using scale for editing:', {
+            min: journalScale.min,
+            max: journalScale.max,
+            interval: journalScale.interval,
+            reportedValue: existingJournal.reportedValue
+          });
+
+          setActiveScale(journalScale);
+        } catch (error) {
+          console.error('Error loading scale for journal:', error);
+          Alert.alert(
+            'Error',
+            'Failed to load the scale for this journal entry. Please try again.',
+            [{ text: 'OK' }]
+          );
+          return;
+        }
+
+        // Set editing state AFTER loading scale
+        setEditingJournalId(existingJournal._id);
+        setEditingJournalData(existingJournal);
+        setMoodValue(existingJournal.reportedValue);
+
+        // Always show MoodJournalScreen first to allow user to see/edit the value
+        // Then they can proceed to details if in Phase 2
+        setShowMoodJournal(true);
+      } else {
+        console.warn('No journal found for this date');
+        alert('No journal entry found for this date');
+      }
+    } else {
+      // New journal entry
+      setEditingJournalId(null);
+      setEditingJournalData(null);
+      setShowMoodJournal(true);
+    }
+  };
+
+  // Show account settings screen if active
+  if (showAccountSettings) {
+    return (
+      <AccountSettingsScreen onBack={handleAccountSettingsBack} />
+    );
+  }
+
   // Show create scale screen if active
   if (showCreateScale) {
     return (
@@ -671,6 +815,7 @@ export default function DashboardScreen() {
       <MoodDetailsScreen
         moodValue={moodValue}
         activeScale={activeScale}
+        initialData={editingJournalData}
         onNext={handleMoodDetailsNext}
         onBack={handleMoodDetailsBack}
         onClose={handleMoodDetailsClose}
@@ -683,6 +828,7 @@ export default function DashboardScreen() {
     return (
       <MoodJournalScreen
         activeScale={activeScale}
+        initialValue={editingJournalData?.reportedValue}
         onNext={handleMoodJournalNext}
         onBack={handleMoodJournalBack}
         onClose={handleMoodJournalClose}
@@ -771,12 +917,12 @@ export default function DashboardScreen() {
                   {showDate && (
                     <Text style={styles.todoDate}>{item.date}</Text>
                   )}
-                  <TouchableOpacity
-                    style={styles.todoItem}
+                  <Button
+                    variant="primary"
+                    title={item.task}
                     onPress={() => handleTodoAction(item.action)}
-                  >
-                    <Text style={styles.todoText}>{item.task}</Text>
-                  </TouchableOpacity>
+                    style={styles.todoButton}
+                  />
                 </View>
               );
             })
@@ -784,7 +930,7 @@ export default function DashboardScreen() {
         </View>
 
         {/* Journal Trends Section */}
-        <View style={styles.section}>
+        <View style={[styles.section, styles.trendsSection]}>
           <Text style={styles.sectionTitle}>Journal trends</Text>
 
           {isLoading ? (
@@ -799,12 +945,6 @@ export default function DashboardScreen() {
 
               {/* Normalized Value Visualization - Using dummy data temporarily */}
               <NormalizedValueVisualization data={null} />
-
-              <Button
-                variant="primary"
-                title="Journal your mood"
-                onPress={handleJournalMood}
-              />
             </>
           )}
         </View>
@@ -815,6 +955,7 @@ export default function DashboardScreen() {
             reflectionInterval={7}
             journalRecords={journalRecords}
             onMonthChange={handleCalendarMonthChange}
+            onJournalAction={handleCalendarJournalAction}
           />
         </View>
 
@@ -915,14 +1056,9 @@ const styles = StyleSheet.create({
     marginVertical: 8,
     borderRadius: 12,
     padding: 20,
-    shadowColor: colors.black,
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
+  },
+  trendsSection: {
+    paddingBottom: 12,
   },
   sectionTitle: {
     fontSize: 18,
@@ -1028,10 +1164,10 @@ const styles = StyleSheet.create({
     shadowColor: colors.black,
     shadowOffset: {
       width: 0,
-      height: 4,
+      height: 6,
     },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
+    shadowOpacity: 0.1,
+    shadowRadius: 0,
     elevation: 8,
   },
   menuItem: {
@@ -1061,18 +1197,8 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 8,
   },
-  todoItem: {
-    backgroundColor: colors.todoBackground,
-    borderRadius: 8,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
+  todoButton: {
     marginBottom: 12,
-  },
-  todoText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.todoText,
-    textAlign: 'center',
   },
   loadingContainer: {
     paddingVertical: 40,

@@ -22,18 +22,40 @@ import Button from './components/Button';
 import colors from './constants/colors';
 
 const { width: screenWidth } = Dimensions.get('window');
-const ITEM_WIDTH = 120;
+const ITEM_WIDTH = 140;
 
-export default function MoodJournalScreen({ activeScale, onNext, onBack, onClose }) {
+export default function MoodJournalScreen({ activeScale, initialValue, onNext, onBack, onClose }) {
   // Use active scale values or fallback to defaults
   const MIN_VALUE = activeScale?.min ?? 0;
   const MAX_VALUE = activeScale?.max ?? 10;
   const STEP = activeScale?.interval ?? 1;
 
-  const [selectedValue, setSelectedValue] = useState(3);
+  const defaultValue = initialValue !== undefined && initialValue !== null
+    ? initialValue
+    : Math.round((MIN_VALUE + MAX_VALUE - 1) / 2);
+
+  const [selectedValue, setSelectedValue] = useState(defaultValue);
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualValue, setManualValue] = useState('');
   const scrollViewRef = useRef(null);
+
+  // Update selectedValue when initialValue changes (when editing)
+  useEffect(() => {
+    if (initialValue !== undefined && initialValue !== null) {
+      console.log('Setting initial value for editing:', initialValue);
+      setSelectedValue(initialValue);
+    }
+  }, [initialValue]);
+
+  // Log scale information for debugging
+  useEffect(() => {
+    console.log('MoodJournalScreen activeScale:', {
+      min: MIN_VALUE,
+      max: MAX_VALUE,
+      step: STEP,
+      scale: activeScale
+    });
+  }, [activeScale, MIN_VALUE, MAX_VALUE, STEP]);
 
   const handleSliderChange = (value) => {
     const roundedValue = Math.round(value / STEP) * STEP;
@@ -100,9 +122,18 @@ export default function MoodJournalScreen({ activeScale, onNext, onBack, onClose
     );
   };
 
-  const numbers = [];
-  for (let i = MIN_VALUE; i <= MAX_VALUE; i += STEP) {
-    numbers.push(i);
+  // Generate numbers based on interval
+  // Start with MIN_VALUE, then use intervals from 0 base
+  const numbers = [MIN_VALUE]; // Always include the minimum
+
+  // Calculate the first interval-aligned value after MIN_VALUE
+  const firstAlignedValue = Math.ceil(MIN_VALUE / STEP) * STEP;
+
+  // Add interval-aligned values
+  for (let i = firstAlignedValue; i <= MAX_VALUE; i += STEP) {
+    if (i !== MIN_VALUE) { // Don't add MIN_VALUE again
+      numbers.push(i);
+    }
   }
 
   return (
@@ -160,7 +191,7 @@ export default function MoodJournalScreen({ activeScale, onNext, onBack, onClose
             contentContainerStyle={styles.carouselContent}
             onMomentumScrollEnd={handleCarouselScroll}
             snapToInterval={ITEM_WIDTH}
-            decelerationRate="fast"
+            decelerationRate={0.98}
             scrollEventThrottle={16}
             style={styles.carouselContainer}
           >
@@ -169,19 +200,15 @@ export default function MoodJournalScreen({ activeScale, onNext, onBack, onClose
         </View>
 
         <Text style={styles.scaleText}>out of {MAX_VALUE}</Text>
-
-        {/* Enter Manually Button */}
-        <View style={styles.manualButtonContainer}>
-          <Button
-            variant="secondary"
-            title="Enter manually"
-            onPress={() => setShowManualModal(true)}
-          />
-        </View>
       </View>
 
       {/* Footer */}
       <View style={styles.footer}>
+        <Button
+          variant="secondary"
+          title="Enter manually"
+          onPress={() => setShowManualModal(true)}
+        />
         <Button variant="primary" title="Record mood" onPress={() => onNext(selectedValue)} />
       </View>
 
@@ -250,6 +277,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   content: {
+    flex: 1,
     paddingHorizontal: 40,
     paddingTop: 40,
     alignItems: 'center',
@@ -258,13 +286,13 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: 'bold',
     color: colors.textPrimary,
-    marginBottom: 50,
+    marginBottom: 30,
     textAlign: 'center',
     lineHeight: 36,
   },
   sliderContainer: {
     width: '100%',
-    marginBottom: 40,
+    marginBottom: 30,
   },
   slider: {
     width: '100%',
@@ -302,7 +330,7 @@ const styles = StyleSheet.create({
     width: 160,
     height: 160,
     borderRadius: 80,
-    backgroundColor: '#F5E6D3',
+    backgroundColor: colors.moodSelectionHighlight,
   },
   carouselContainer: {
     width: screenWidth,
@@ -320,28 +348,27 @@ const styles = StyleSheet.create({
   },
   numberText: {
     fontSize: 72,
-    color: colors.gray300,
+    color: colors.textPrimary,
+    opacity: 0.25,
     fontWeight: 'bold',
   },
   selectedNumberText: {
     fontSize: 72,
     color: colors.textPrimary,
+    opacity: 1,
     fontWeight: 'bold',
   },
   scaleText: {
-    fontSize: 18,
+    fontSize: 24,
     color: colors.textPrimary,
     marginBottom: 30,
-    fontWeight: '500',
-  },
-  manualButtonContainer: {
-    width: '100%',
-    marginBottom: 24,
+    fontWeight: 'bold',
   },
   footer: {
     width: '100%',
     paddingHorizontal: 20,
     paddingBottom: 20,
+    gap: 12,
   },
   modalOverlay: {
     flex: 1,
@@ -355,6 +382,14 @@ const styles = StyleSheet.create({
     padding: 24,
     width: '80%',
     maxWidth: 300,
+    shadowColor: colors.black,
+    shadowOffset: {
+      width: 0,
+      height: 6,
+    },
+    shadowOpacity: 0.1,
+    shadowRadius: 0,
+    elevation: 8,
   },
   modalTitle: {
     fontSize: 18,

@@ -105,7 +105,7 @@ export default function TagSelectionScreen({ onSave, onBack, onClose, initialTag
         <Text style={styles.title}>
           Select tags that best describes your mood
         </Text>
-        
+
         {/* Tags Grid */}
         <ScrollView style={styles.tagsContainer} showsVerticalScrollIndicator={false}>
           <View style={styles.tagsGrid}>
@@ -113,21 +113,17 @@ export default function TagSelectionScreen({ onSave, onBack, onClose, initialTag
             {selectedTags.filter(tag => !predefinedTags.includes(tag)).map(renderTag)}
           </View>
         </ScrollView>
-
-        {/* Add Custom Tag Button */}
-        <View style={styles.addCustomTagButtonContainer}>
-          <Button
-            variant="secondary"
-            title="Add a custom tag"
-            onPress={() => setShowCustomTagModal(true)}
-            style={styles.addCustomTagButton}
-            icon={<Ionicons name="add-circle" size={20} color={colors.primary} />}
-          />
-        </View>
       </View>
 
-      {/* Save Button */}
+      {/* Footer with Add Custom Tag and Save Buttons */}
       <View style={styles.footer}>
+        <Button
+          variant="secondary"
+          title="Add a custom tag"
+          onPress={() => setShowCustomTagModal(true)}
+          style={styles.addCustomTagButton}
+          icon={<Ionicons name="add-circle-outline" size={24} color={colors.primary} />}
+        />
         <Button variant="primary" title="Save" onPress={handleSave} />
       </View>
 
@@ -195,24 +191,21 @@ const styles = StyleSheet.create({
   },
   tagsContainer: {
     flex: 1,
-    marginBottom: 24,
   },
   tagsGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
+    justifyContent: 'center',
   },
   tagButton: {
     paddingVertical: 12,
     paddingHorizontal: 16,
     backgroundColor: colors.white,
     borderRadius: 24,
-    borderWidth: 1,
-    borderColor: colors.border,
   },
   tagButtonSelected: {
-    backgroundColor: colors.primaryDark,
-    borderColor: colors.primaryDark,
+    backgroundColor: colors.primary,
   },
   tagButtonText: {
     fontSize: 14,
@@ -223,16 +216,12 @@ const styles = StyleSheet.create({
     color: colors.white,
     fontWeight: '600',
   },
-  addCustomTagButtonContainer: {
-    paddingVertical: 24,
-    alignItems: 'center',
-  },
-  addCustomTagButton: {
-    alignSelf: 'center',
-  },
   footer: {
     paddingHorizontal: 20,
     paddingBottom: 20,
+  },
+  addCustomTagButton: {
+    marginBottom: 12,
   },
   modalOverlay: {
     flex: 1,
@@ -246,6 +235,14 @@ const styles = StyleSheet.create({
     padding: 24,
     width: '80%',
     maxWidth: 300,
+    shadowColor: colors.black,
+    shadowOffset: {
+      width: 0,
+      height: 6,
+    },
+    shadowOpacity: 0.1,
+    shadowRadius: 0,
+    elevation: 8,
   },
   modalTitle: {
     fontSize: 18,

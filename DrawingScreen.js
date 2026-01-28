@@ -275,9 +275,9 @@ export default function DrawingScreen({ onSave, onBack, onClose, initialDrawing 
                   onPress={() => setDrawingMode('brush')}
                 >
                   <Ionicons
-                    name="brush"
+                    name="brush-outline"
                     size={20}
-                    color={drawingMode === 'brush' ? colors.primary : colors.black}
+                    color={drawingMode === 'brush' ? colors.primary : colors.textPrimary}
                   />
                   <Text style={[
                     styles.toolButtonText,
@@ -295,9 +295,9 @@ export default function DrawingScreen({ onSave, onBack, onClose, initialDrawing 
                   onPress={() => setDrawingMode('eraser')}
                 >
                   <Ionicons
-                    name="trash"
+                    name="trash-outline"
                     size={20}
-                    color={drawingMode === 'eraser' ? colors.primary : colors.black}
+                    color={drawingMode === 'eraser' ? colors.primary : colors.textPrimary}
                   />
                   <Text style={[
                     styles.toolButtonText,
@@ -311,7 +311,7 @@ export default function DrawingScreen({ onSave, onBack, onClose, initialDrawing 
                   style={styles.toolButton}
                   onPress={handleClearCanvas}
                 >
-                  <Ionicons name="refresh" size={20} color={colors.textTertiary} />
+                  <Ionicons name="refresh-outline" size={20} color={colors.textPrimary} />
                   <Text style={styles.toolButtonText}>Clear</Text>
                 </TouchableOpacity>
               </View>
@@ -367,10 +367,10 @@ const styles = StyleSheet.create({
     shadowColor: colors.black,
     shadowOffset: {
       width: 0,
-      height: 2,
+      height: 6,
     },
     shadowOpacity: 0.1,
-    shadowRadius: 3.84,
+    shadowRadius: 0,
     elevation: 5,
     overflow: 'hidden',
   },
@@ -422,16 +422,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     backgroundColor: colors.white,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
   },
   toolButtonActive: {
-    backgroundColor: colors.primaryLight,
-    borderColor: colors.primary,
+    backgroundColor: colors.white,
   },
   toolButtonText: {
     fontSize: 14,
-    color: colors.black,
+    color: colors.textPrimary,
     marginLeft: 4,
     fontWeight: '500',
   },
@@ -455,14 +452,11 @@ const styles = StyleSheet.create({
     padding: 8,
     backgroundColor: colors.white,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sizeButtonActive: {
-    backgroundColor: colors.primaryLight,
-    borderColor: colors.primary,
+    backgroundColor: colors.white,
   },
   sizeIndicator: {
     borderRadius: 50,

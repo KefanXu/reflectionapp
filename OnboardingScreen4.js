@@ -39,12 +39,14 @@ export default function OnboardingScreen4({ onNext, onBack, useApi = false }) {
         interval: scaleConfig.interval,
       });
 
+      // Create the scale first
       await createScale({
         min: scaleConfig.minimum,
         max: scaleConfig.maximum,
         interval: scaleConfig.interval,
       });
 
+      // Then proceed to next screen (which will trigger completeOnboarding)
       onNext();
     } catch (error) {
       console.error('Error creating scale:', error);
@@ -239,7 +241,7 @@ const styles = StyleSheet.create({
   },
   heading: {
     fontSize: 28,
-    fontWeight: 'bold',
+    fontWeight: '700',
     color: colors.textPrimary,
     marginBottom: 16,
   },
@@ -298,7 +300,10 @@ const styles = StyleSheet.create({
   },
   bottomContainer: {
     paddingHorizontal: 20,
+    paddingTop: 12,
     paddingBottom: 20,
     backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
 }); 

@@ -92,7 +92,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   visualizationWrapper: {
-    backgroundColor: colors.primaryLight,
+    backgroundColor: colors.trendVisualizationBackground,
     borderRadius: 8,
     paddingTop: 20,
     paddingBottom: 16,

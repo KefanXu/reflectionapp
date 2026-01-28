@@ -101,12 +101,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#A7D9A5', // Green for completed days with checkmark
   },
   pastDay: {
-    backgroundColor: '#D1D5DB', // Grey for past days (not completed)
+    backgroundColor: '#E5E7EB', // Light grey for past days (not completed)
   },
   upcomingDay: {
     backgroundColor: '#FFFFFF', // White for future days
     borderWidth: 2,
-    borderColor: '#D1D5DB', // Grey stroke
+    borderColor: '#E5E7EB', // Light grey stroke
   },
   reflectionDay: {
     backgroundColor: '#F5B8C8', // Pastel pink/red circle for reflection days (end of week - Saturday)

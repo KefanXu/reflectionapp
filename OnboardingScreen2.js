@@ -11,25 +11,34 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useOnboarding } from './OnboardingContext';
+import { usePreferencesEdit } from './PreferencesEditFlow';
 import SingleSelectOptions from './components/SingleSelectOptions';
 import Logo from './components/Logo';
 import Button from './components/Button';
 import colors from './constants/colors';
 
 export default function OnboardingScreen2({ onNext, onBack }) {
-  const [selectedFrequency, setSelectedFrequency] = useState('daily');
-  const { updatePreferences } = useOnboarding();
+  // Try to get context from preferences edit first, then fall back to onboarding
+  const preferencesEditContext = usePreferencesEdit();
+  const onboardingContext = useOnboarding();
+  const onboarding = preferencesEditContext.isPreferencesEdit ? preferencesEditContext : onboardingContext;
+
+  const [selectedFrequency, setSelectedFrequency] = useState(
+    onboarding?.preferences?.journalFrequency || 'daily'
+  );
+  const { updatePreferences } = onboarding;
 
   const frequencyOptions = [
     { value: 'daily', label: 'Daily' },
     { value: 'weekly', label: 'Weekly' },
-    { value: 'weekdays', label: 'On specific weekdays' },
+    { value: 'custom', label: 'On specific weekdays' },
   ];
 
   const handleNext = () => {
-    // Save the selected frequency to preferences
-    updatePreferences({ journalingFrequency: selectedFrequency });
-    onNext();
+    // Save the selected frequency to preferences first
+    updatePreferences({ journalFrequency: selectedFrequency });
+    // Pass the selected frequency to onNext so it can be used immediately
+    onNext(selectedFrequency);
   };
 
   const handleFrequencySelect = (frequency) => {
@@ -99,7 +108,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerRight: {
-    width: 32, // Same width as back button for centering
+    width: 32,
   },
   content: {
     flex: 1,
@@ -108,7 +117,7 @@ const styles = StyleSheet.create({
   },
   heading: {
     fontSize: 28,
-    fontWeight: 'bold',
+    fontWeight: '700',
     color: colors.textPrimary,
     marginBottom: 16,
   },
@@ -120,7 +129,10 @@ const styles = StyleSheet.create({
   },
   bottomContainer: {
     paddingHorizontal: 20,
+    paddingTop: 12,
     paddingBottom: 20,
     backgroundColor: colors.white,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
 }); 

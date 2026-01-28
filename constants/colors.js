@@ -1,7 +1,7 @@
 // Global color palette for consistent theming across the app
 export const colors = {
   // Primary colors
-  primary: '#6A8BFF',
+  primary: '#7093FF',
   primaryLight: '#E5EAF8',
   primaryDark: '#1E40AF',
 
@@ -43,7 +43,11 @@ export const colors = {
   // Background colors
   background: '#F8FAFC',
   backgroundCard: '#FFFFFF',
-  backgroundMoodJournal: '#FEF3E8', // Warm background for mood journal screens
+  backgroundMoodJournal: '#FAE1CF', // Warm background for mood journal screens
+  moodSelectionHighlight: '#FFD3B3', // Highlight color for selected mood in journal
+  trendVisualizationBackground: '#F3F5FC', // Light background for trend visualizations
+  trendLineColor: '#C7D2FE', // Color for trend lines
+  trendDotColor: '#7093FF', // Color for trend dots
 
   // Text colors
   textPrimary: '#111827',

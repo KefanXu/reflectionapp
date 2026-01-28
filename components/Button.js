@@ -74,14 +74,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 52,
+    shadowColor: '#000',
+    shadowOffset: {
+      width: 0,
+      height: 6,
+    },
+    shadowOpacity: 0.1,
+    shadowRadius: 0,
+    elevation: 2,
   },
   primaryButton: {
     backgroundColor: colors.primary,
   },
   secondaryButton: {
     backgroundColor: colors.white,
-    borderWidth: 2,
-    borderColor: colors.primary,
+    shadowOpacity: 0.05,
   },
   disabledButton: {
     backgroundColor: colors.gray300,
@@ -109,5 +116,8 @@ const styles = StyleSheet.create({
   },
   iconContainer: {
     marginRight: 8,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

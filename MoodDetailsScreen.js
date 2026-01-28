@@ -23,7 +23,7 @@ import ScreenHeader from './components/ScreenHeader';
 import colors from './constants/colors';
 import { createJournalWithMedia, fetchActiveScale } from './utils/api';
 
-export default function MoodDetailsScreen({ moodValue, activeScale, onNext, onBack, onClose }) {
+export default function MoodDetailsScreen({ moodValue, activeScale, initialData, onNext, onBack, onClose }) {
   const [selectedOptions, setSelectedOptions] = useState({
     media: false,
     tags: false,
@@ -39,6 +39,31 @@ export default function MoodDetailsScreen({ moodValue, activeScale, onNext, onBa
   const [descriptionData, setDescriptionData] = useState(null);
   const [drawingData, setDrawingData] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Pre-populate form when editing
+  useEffect(() => {
+    if (initialData) {
+      console.log('Pre-populating mood details with initial data:', initialData);
+
+      // Set the data
+      if (initialData.description) {
+        setDescriptionData(initialData.description);
+        setSelectedOptions(prev => ({ ...prev, description: true }));
+      }
+
+      if (initialData.tags && initialData.tags.length > 0) {
+        setTagData(initialData.tags);
+        setSelectedOptions(prev => ({ ...prev, tags: true }));
+      }
+
+      if (initialData.mediaLinks && initialData.mediaLinks.length > 0) {
+        setMediaData(initialData.mediaLinks);
+        setSelectedOptions(prev => ({ ...prev, media: true }));
+      }
+
+      // Note: drawing data handling would go here if supported
+    }
+  }, [initialData]);
 
   const handleOptionToggle = (option) => {
     if (option === 'media') {
@@ -220,10 +245,10 @@ export default function MoodDetailsScreen({ moodValue, activeScale, onNext, onBa
         ]}
         onPress={() => handleOptionToggle(option)}
       >
-        <Ionicons 
-          name={icon} 
-          size={20} 
-          color={isSelected ? '#1E40AF' : '#6B7280'} 
+        <Ionicons
+          name={icon}
+          size={20}
+          color={isSelected ? colors.primary : colors.textPrimary}
         />
         <Text style={[
           styles.optionButtonText,
@@ -232,10 +257,10 @@ export default function MoodDetailsScreen({ moodValue, activeScale, onNext, onBa
           {text}
         </Text>
         {isSelected && (
-          <Ionicons 
-            name="checkmark-circle" 
-            size={20} 
-            color="#10B981" 
+          <Ionicons
+            name="checkmark-circle"
+            size={28}
+            color="#10B981"
             style={styles.checkmark}
           />
         )}
@@ -315,7 +340,7 @@ export default function MoodDetailsScreen({ moodValue, activeScale, onNext, onBa
             min={activeScale?.min ?? 1}
             max={activeScale?.max ?? 10}
             steps={activeScale?.interval ?? 1}
-            trackColor="#FED7AA"
+            trackColor={colors.moodSelectionHighlight}
             dotColor="#FB923C"
           />
         </View>
@@ -330,10 +355,10 @@ export default function MoodDetailsScreen({ moodValue, activeScale, onNext, onBa
 
         {/* Option Buttons */}
         <View style={styles.optionsContainer}>
-          {renderOptionButton('image', 'Add media', 'media', selectedOptions.media)}
-          {renderOptionButton('pricetag', 'Add tags', 'tags', selectedOptions.tags)}
-          {renderOptionButton('book', 'Add a description', 'description', selectedOptions.description)}
-          {renderOptionButton('pencil', 'Add a drawing or a sketch', 'drawing', selectedOptions.drawing)}
+          {renderOptionButton('image-outline', 'Add media', 'media', selectedOptions.media)}
+          {renderOptionButton('pricetags-outline', 'Add tags', 'tags', selectedOptions.tags)}
+          {renderOptionButton('document-text-outline', 'Add a description', 'description', selectedOptions.description)}
+          {renderOptionButton('brush-outline', 'Add a drawing or a sketch', 'drawing', selectedOptions.drawing)}
         </View>
       </ScrollView>
 
@@ -383,14 +408,14 @@ const styles = StyleSheet.create({
   },
   moodValueContainer: {
     alignItems: 'center',
-    marginBottom: 32,
-    marginTop: 24,
+    marginBottom: 64,
+    marginTop: 8,
   },
   moodValueCircle: {
     width: 100,
     height: 100,
     borderRadius: 50,
-    backgroundColor: '#FED7AA',
+    backgroundColor: colors.moodSelectionHighlight,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 8,
@@ -401,9 +426,10 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   moodValueLabel: {
-    fontSize: 16,
-    fontWeight: '600',
+    fontSize: 24,
+    fontWeight: '700',
     color: colors.textPrimary,
+    marginTop: 8,
   },
   optionsContainer: {
     width: '100%',
@@ -414,25 +440,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 18,
     paddingHorizontal: 20,
-    backgroundColor: colors.white,
+    backgroundColor: 'transparent',
     borderRadius: 12,
     borderWidth: 2,
-    borderColor: colors.gray300,
+    borderColor: 'rgba(0, 0, 0, 0.2)',
     borderStyle: 'dashed',
   },
   optionButtonSelected: {
-    borderColor: colors.primaryDark,
-    backgroundColor: colors.infoLight,
+    borderColor: colors.primary,
+    backgroundColor: colors.white,
+    borderStyle: 'solid',
   },
   optionButtonText: {
     fontSize: 15,
-    color: colors.textSecondary,
+    color: colors.textPrimary,
     marginLeft: 12,
     fontWeight: '500',
     flex: 1,
   },
   optionButtonTextSelected: {
-    color: colors.primaryDark,
+    color: colors.primary,
     fontWeight: '600',
   },
   checkmark: {
