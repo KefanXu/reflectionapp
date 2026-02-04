@@ -2,24 +2,38 @@ import React from 'react';
 import { StyleSheet, View, ScrollView, Text } from 'react-native';
 import { colors } from '../constants/colors';
 
-// Dummy data: list of scale reports from most recent to oldest
-// TODO: Remove dummy data once API integration is complete
-const dummyData = [
-  { id: 1, min: 1, max: 10, reportedValue: 8, date: '2025-11-25' },
-  { id: 2, min: 1, max: 10, reportedValue: 6, date: '2025-11-24' },
-  { id: 3, min: 1, max: 7, reportedValue: 5, date: '2025-11-23' },
-  { id: 4, min: 2, max: 10, reportedValue: 7, date: '2025-11-22' },
-  { id: 5, min: 1, max: 10, reportedValue: 9, date: '2025-11-21' },
-  { id: 6, min: 1, max: 5, reportedValue: 3, date: '2025-11-20' },
-  { id: 7, min: 3, max: 10, reportedValue: 7, date: '2025-11-19' },
-  { id: 8, min: 1, max: 10, reportedValue: 6, date: '2025-11-18' },
-  { id: 9, min: 1, max: 8, reportedValue: 6, date: '2025-11-17' },
-  { id: 10, min: 2, max: 10, reportedValue: 5, date: '2025-11-16' },
-];
-
 const NormalizedValueVisualization = ({ data, maxItems = 7 }) => {
-  // Use dummy data for now - will be replaced with API data
-  const sourceData = data || dummyData;
+  // Transform API data to visualization format
+  const transformData = (records) => {
+    if (!records || !Array.isArray(records) || records.length === 0) {
+      return [];
+    }
+
+    return records
+      .map(record => {
+        // Get scale information - handle both populated and non-populated cases
+        let min, max;
+        if (record.reportingScaleId && typeof record.reportingScaleId === 'object') {
+          min = record.reportingScaleId.min;
+          max = record.reportingScaleId.max;
+        } else {
+          // If scale is not populated, we can't display it
+          return null;
+        }
+
+        return {
+          id: record._id,
+          min,
+          max,
+          reportedValue: record.reportedValue,
+          date: record.journalDate,
+        };
+      })
+      .filter(item => item !== null) // Remove items without scale data
+      .sort((a, b) => new Date(b.date) - new Date(a.date)); // Sort by date, most recent first
+  };
+
+  const sourceData = transformData(data);
   // Take only the last maxItems entries (most recent) and reverse to show oldest to newest (left to right)
   const displayData = sourceData.slice(0, maxItems).reverse();
 

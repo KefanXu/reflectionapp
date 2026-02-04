@@ -27,7 +27,15 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-font"
+      "expo-font",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#5B7FE8",
+          "sounds": ["./assets/notification-sound.wav"]
+        }
+      ]
     ]
   }
 }

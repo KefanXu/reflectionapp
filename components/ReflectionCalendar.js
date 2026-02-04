@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, Modal, TouchableWithoutFeedback } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React, { useState, useEffect } from 'react';
+import { StyleSheet, Text, View, TouchableOpacity, Modal, TouchableWithoutFeedback, ScrollView, Animated } from 'react-native';
+import { Ionicons, Feather } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import CalendarDay from './CalendarDay';
 import Button from './Button';
@@ -22,13 +22,17 @@ const CheckIcon = ({ color = '#111827', size = 16 }) => (
 export default function ReflectionCalendar({
   completedDays = [],
   reflectionInterval = 7, // Number of days between reflections (e.g., 7 for weekly)
-  journalRecords = [], // Array of journal records from API
+  journalRecords = [], // Array of journal records from API (current month)
+  allJournalRecords = [], // Array of ALL journal records from API (for calculating review days)
+  scaleReviews = [], // Array of scale review records from API
   onMonthChange, // Callback when month changes: (year, month) => void
   onJournalAction, // Callback when user wants to journal: (date, isEdit) => void
+  onScaleReviewAction, // Callback when user wants to do scale review: (date, reviewData) => void
 }) {
   const { isPhase2Enabled } = usePhase();
   const [monthOffset, setMonthOffset] = useState(0); // 0 = current month, -1 = prev month, +1 = next month
   const [selectedDate, setSelectedDate] = useState(null); // {dayNumber, month, year, isCompleted, isReflectionDay}
+  const [slideAnim] = useState(new Animated.Value(500)); // Start off-screen
   // Get current date info
   const today = new Date();
   const currentYear = today.getFullYear();
@@ -64,6 +68,129 @@ export default function ReflectionCalendar({
 
   const completedDaysForMonth = getCompletedDaysFromJournals();
 
+  // Get completed review days from scale reviews
+  const getCompletedReviewDays = () => {
+    const displayedMonth = referenceDate.getMonth();
+    const displayedYear = referenceDate.getFullYear();
+
+    const completed = scaleReviews
+      .filter(review => {
+        const reviewDate = new Date(review.time);
+        return reviewDate.getMonth() === displayedMonth &&
+               reviewDate.getFullYear() === displayedYear;
+      })
+      .map(review => new Date(review.time).getDate());
+
+    console.log('Completed review days from API:', {
+      displayedMonth: displayedMonth + 1,
+      displayedYear,
+      completedReviewDays: completed
+    });
+
+    return completed;
+  };
+
+  const completedReviewDays = getCompletedReviewDays();
+
+  // Calculate which days are review days (every 7 days from first journal entry)
+  const getReviewDaysForMonth = () => {
+    const displayedMonth = referenceDate.getMonth();
+    const displayedYear = referenceDate.getFullYear();
+
+    console.log('[ReviewDays] Starting calculation for:', displayedMonth + 1, '/', displayedYear);
+    console.log('[ReviewDays] allJournalRecords:', allJournalRecords);
+
+    if (!allJournalRecords || allJournalRecords.length === 0) {
+      console.log('[ReviewDays] No journal records, no review days');
+      return [];
+    }
+
+    try {
+      // Find the first journal entry ever (earliest date) from ALL records
+      console.log('[ReviewDays] Sorting', allJournalRecords.length, 'journal records');
+
+      const sortedJournals = [...allJournalRecords].sort((a, b) => {
+        const dateA = new Date(a.created || a.createdAt);
+        const dateB = new Date(b.created || b.createdAt);
+        console.log('[ReviewDays] Comparing dates:', dateA, dateB);
+        return dateA - dateB;
+      });
+
+      console.log('[ReviewDays] First journal record:', sortedJournals[0]);
+
+      const firstJournalCreatedAt = sortedJournals[0].created || sortedJournals[0].createdAt;
+      console.log('[ReviewDays] First journal created/createdAt string:', firstJournalCreatedAt);
+
+      const firstJournalDate = new Date(firstJournalCreatedAt);
+      console.log('[ReviewDays] First journal Date object:', firstJournalDate);
+      console.log('[ReviewDays] First journal date valid?', !isNaN(firstJournalDate.getTime()));
+
+      if (isNaN(firstJournalDate.getTime())) {
+        console.error('[ReviewDays] Invalid date from created/createdAt:', firstJournalCreatedAt);
+        return [];
+      }
+
+      console.log('[ReviewDays] First journal entry date:', firstJournalDate.toISOString());
+
+      // Calculate review days: every 7 days starting 7 days AFTER first journal date
+      const reviewDays = [];
+      const monthStart = new Date(displayedYear, displayedMonth, 1);
+      const monthEnd = new Date(displayedYear, displayedMonth + 1, 0);
+
+      console.log('[ReviewDays] Month range:', monthStart.toISOString(), 'to', monthEnd.toISOString());
+
+      // Calculate days difference using timestamps to avoid date overflow
+      const firstJournalTime = firstJournalDate.getTime();
+      const monthStartTime = monthStart.getTime();
+      const dayInMs = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
+
+      // First review is 7 days after the first journal
+      const firstReviewTime = firstJournalTime + dayInMs;
+
+      console.log('[ReviewDays] Timestamps - firstJournal:', firstJournalTime, 'firstReview:', firstReviewTime, 'monthStart:', monthStartTime);
+
+      // Calculate how many 7-day cycles have passed since first review day
+      let cyclesSinceFirstReview = Math.floor((monthStartTime - firstReviewTime) / dayInMs);
+      if (cyclesSinceFirstReview < 0) cyclesSinceFirstReview = 0;
+
+      console.log('[ReviewDays] Cycles since first review:', cyclesSinceFirstReview);
+
+      // Start from the first review day in or after this month
+      let reviewTime = firstReviewTime + (cyclesSinceFirstReview * dayInMs);
+
+      console.log('[ReviewDays] Starting review time:', new Date(reviewTime).toISOString());
+
+      // Collect all review days in this month
+      let iterations = 0;
+      const maxIterations = 10; // Safety limit (max ~2.5 months)
+
+      while (reviewTime <= monthEnd.getTime() && iterations < maxIterations) {
+        const reviewDate = new Date(reviewTime);
+
+        console.log('[ReviewDays] Iteration', iterations, '- Review date:', reviewDate.toISOString());
+
+        if (reviewDate >= monthStart && reviewDate <= monthEnd) {
+          const dayOfMonth = reviewDate.getDate();
+          console.log('[ReviewDays] Adding day:', dayOfMonth);
+          reviewDays.push(dayOfMonth);
+        }
+
+        reviewTime += dayInMs;
+        iterations++;
+      }
+
+      console.log('[ReviewDays] Final review days:', reviewDays);
+
+      return reviewDays;
+    } catch (error) {
+      console.error('[ReviewDays] Error calculating review days:', error);
+      console.error('[ReviewDays] Error stack:', error.stack);
+      return [];
+    }
+  };
+
+  const reviewDaysForMonth = getReviewDaysForMonth();
+
   // Week day labels
   const weekDays = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -71,16 +198,24 @@ export default function ReflectionCalendar({
   const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
                       'July', 'August', 'September', 'October', 'November', 'December'];
 
-  // Calculate start date (2 weeks before reference date's week starts)
-  // We want today's week to be in row 3
-  const startDate = new Date(referenceDate);
-  startDate.setDate(referenceDate.getDate() - referenceDate.getDay() - 14); // Go back to Sunday of 2 weeks ago
+  // Calculate start date - first day of the month, then go back to Sunday of that week
+  const startDate = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), 1);
+  const firstDayOfWeek = startDate.getDay(); // 0 = Sunday, 1 = Monday, etc.
+  startDate.setDate(startDate.getDate() - firstDayOfWeek); // Go back to Sunday
 
-  // Create a 7x4 grid = 28 circles (4 weeks)
-  const totalCells = 28;
+  // Calculate how many weeks we need (usually 5, sometimes 6)
+  const lastDayOfMonth = new Date(referenceDate.getFullYear(), referenceDate.getMonth() + 1, 0);
+  const lastDayOfWeek = lastDayOfMonth.getDay();
+  const daysInMonth = lastDayOfMonth.getDate();
+
+  // Calculate total weeks needed
+  const totalDaysNeeded = firstDayOfWeek + daysInMonth;
+  const weeksNeeded = Math.ceil(totalDaysNeeded / 7);
+  const totalCells = weeksNeeded * 7;
+
   const calendarDays = [];
 
-  // Fill the grid with exactly 28 dates
+  // Fill the grid with dates
   for (let i = 0; i < totalCells; i++) {
     const columnIndex = i % 7; // 0-6, where 6 is Saturday (last column)
 
@@ -91,6 +226,10 @@ export default function ReflectionCalendar({
     const cellDayOfMonth = cellDate.getDate();
     const cellMonth = cellDate.getMonth();
     const cellYear = cellDate.getFullYear();
+
+    // Check if this day is in the current displayed month (not overflow)
+    const isCurrentMonth = cellMonth === referenceDate.getMonth() &&
+                          cellYear === referenceDate.getFullYear();
 
     // Check if this date is today
     const isToday = cellDayOfMonth === currentDayOfMonth &&
@@ -106,8 +245,14 @@ export default function ReflectionCalendar({
     // Every circle gets a date assigned
     const isReflectionDay = columnIndex === 6; // Saturday (end of week)
 
-    // Only past dates or today can be marked as completed
-    const isCompleted = (isPast || isToday) && completedDaysForMonth.includes(cellDayOfMonth);
+    // Only mark as completed if it's in the displayed month (not overflow days)
+    const isCompleted = isCurrentMonth && (isPast || isToday) && completedDaysForMonth.includes(cellDayOfMonth);
+
+    // Check if review was completed for this day
+    const isReviewCompleted = isCurrentMonth && completedReviewDays.includes(cellDayOfMonth);
+
+    // Mark as review day if it's a scheduled review day OR if a review was completed on this day
+    const isReviewDay = isCurrentMonth && (reviewDaysForMonth.includes(cellDayOfMonth) || isReviewCompleted);
 
     calendarDays.push({
       dayNumber: cellDayOfMonth,
@@ -116,6 +261,9 @@ export default function ReflectionCalendar({
       position: i,
       isCompleted,
       isReflectionDay,
+      isReviewDay,
+      isReviewCompleted,
+      isCurrentMonth,
       isToday,
       isFuture,
       isPast,
@@ -124,19 +272,52 @@ export default function ReflectionCalendar({
 
   // Handler for day press
   const handleDayPress = (dayData) => {
+    // Find all journal entries for this date
+    const selectedDateObj = new Date(dayData.year, dayData.month, dayData.dayNumber);
+    selectedDateObj.setHours(0, 0, 0, 0);
+
+    const entriesForDate = journalRecords
+      .filter(record => {
+        const journalDate = new Date(record.journalDate);
+        journalDate.setHours(0, 0, 0, 0);
+        return journalDate.getTime() === selectedDateObj.getTime();
+      })
+      .sort((a, b) => {
+        const dateA = new Date(a.created || a.createdAt);
+        const dateB = new Date(b.created || b.createdAt);
+        return dateA - dateB; // Sort ascending (oldest first)
+      });
+
     setSelectedDate({
       dayNumber: dayData.dayNumber,
       month: dayData.month,
       year: dayData.year,
       isCompleted: dayData.isCompleted,
       isReflectionDay: dayData.isReflectionDay,
+      entries: entriesForDate,
     });
   };
 
   // Handler for closing tooltip
   const handleCloseTooltip = () => {
-    setSelectedDate(null);
+    Animated.timing(slideAnim, {
+      toValue: 500,
+      duration: 250,
+      useNativeDriver: true,
+    }).start(() => setSelectedDate(null));
   };
+
+  // Animate drawer when it opens
+  useEffect(() => {
+    if (selectedDate !== null) {
+      slideAnim.setValue(500); // Reset to off-screen
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 300,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [selectedDate]);
 
   // Handler for month navigation
   const handlePrevMonth = () => {
@@ -170,9 +351,13 @@ export default function ReflectionCalendar({
   // Debug: Log the date range
   console.log('Calendar Debug:', {
     today: currentDayOfMonth,
+    displayMonth: referenceDate.getMonth() + 1,
+    displayYear: referenceDate.getFullYear(),
     startDate: startDate.toDateString(),
-    firstDay: calendarDays[0].dayNumber,
-    lastDay: calendarDays[27].dayNumber,
+    firstDay: calendarDays[0]?.dayNumber,
+    lastDay: calendarDays[calendarDays.length - 1]?.dayNumber,
+    totalDays: calendarDays.length,
+    weeksNeeded: weeksNeeded,
     completedDaysForMonth,
     journalRecordsCount: journalRecords.length
   });
@@ -229,13 +414,16 @@ export default function ReflectionCalendar({
         ))}
       </View>
 
-      {/* Calendar Grid - 7x4 = 28 circles */}
+      {/* Calendar Grid */}
       <View style={styles.calendarGrid}>
         {calendarDays.map((dayData) => (
           <CalendarDay
             key={`day-${dayData.position}`}
             isCompleted={dayData.isCompleted}
             isReflectionDay={dayData.isReflectionDay}
+            isReviewDay={dayData.isReviewDay}
+            isReviewCompleted={dayData.isReviewCompleted}
+            isCurrentMonth={dayData.isCurrentMonth}
             isToday={dayData.isToday}
             isFuture={dayData.isFuture}
             isPast={dayData.isPast}
@@ -247,71 +435,157 @@ export default function ReflectionCalendar({
       {/* Legend */}
       <View style={styles.legend}>
         <View style={styles.legendItem}>
-          <View style={[styles.legendDot, { backgroundColor: '#FFFFFF', borderWidth: 2, borderColor: '#D1D5DB' }]} />
+          <View style={styles.legendDayContainer}>
+            <View style={[styles.legendDot, { backgroundColor: '#FFFFFF', borderWidth: 2, borderColor: '#D1D5DB' }]} />
+          </View>
           <Text style={styles.legendText}>Journal day</Text>
         </View>
         <View style={styles.legendItem}>
-          <View style={[styles.legendDot, { backgroundColor: '#F5B8C8' }]} />
-          <Text style={styles.legendText}>Reflection day</Text>
+          <View style={styles.legendDayContainer}>
+            <View style={[styles.legendDot, { backgroundColor: '#FFFFFF', borderWidth: 2, borderColor: '#D1D5DB' }]} />
+            <View style={styles.legendReviewCircle} />
+          </View>
+          <Text style={styles.legendText}>Scale review day</Text>
         </View>
       </View>
 
-      {/* Tooltip Modal */}
+      {/* Bottom Drawer Modal */}
       <Modal
         visible={selectedDate !== null}
         transparent={true}
         animationType="fade"
         onRequestClose={handleCloseTooltip}
       >
-        <TouchableWithoutFeedback onPress={handleCloseTooltip}>
-          <View style={styles.tooltipOverlay}>
-            <TouchableWithoutFeedback>
-              <View style={styles.tooltipContainer}>
-                {/* Close button */}
-                <TouchableOpacity
-                  style={styles.tooltipCloseButton}
-                  onPress={handleCloseTooltip}
-                >
-                  <Ionicons name="close" size={20} color="#6B7280" />
-                </TouchableOpacity>
+        <View style={styles.drawerOverlay}>
+          <TouchableWithoutFeedback onPress={handleCloseTooltip}>
+            <View style={styles.drawerBackdrop} />
+          </TouchableWithoutFeedback>
 
-                <Text style={styles.tooltipDate}>
-                  {selectedDate && `${monthNames[selectedDate.month]} ${selectedDate.dayNumber}, ${selectedDate.year}`}
-                </Text>
-                {selectedDate && selectedDate.isReflectionDay && (
-                  <Text style={styles.tooltipLabel}>Reflection Day</Text>
-                )}
-                {selectedDate && selectedDate.isCompleted && (
-                  <View style={styles.tooltipStatusContainer}>
-                    <CheckIcon color="#059669" size={16} />
-                    <Text style={styles.tooltipStatusCompleted}>Completed</Text>
-                  </View>
-                )}
-                {selectedDate && !selectedDate.isCompleted && (
-                  <Text style={styles.tooltipStatus}>Not completed</Text>
-                )}
+          <Animated.View
+            style={[
+              styles.drawerContainer,
+              { transform: [{ translateY: slideAnim }] }
+            ]}
+          >
+            {/* Drag Handle */}
+            <View style={styles.drawerHandle} />
 
-                {/* Action button */}
-                <Button
-                  variant="primary"
-                  title={selectedDate && selectedDate.isCompleted ? 'Edit response' : 'Add a journal'}
-                  onPress={() => {
-                    const isEdit = selectedDate?.isCompleted || false;
-                    handleCloseTooltip();
+            {/* Header */}
+            <View style={styles.drawerHeader}>
+              <Text style={styles.drawerDate}>
+                {selectedDate && `${monthNames[selectedDate.month]} ${selectedDate.dayNumber}, ${selectedDate.year}`}
+              </Text>
+              <TouchableOpacity
+                onPress={handleCloseTooltip}
+                style={styles.drawerCloseButton}
+              >
+                <Ionicons name="close" size={24} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
 
-                    // Call the parent callback to handle journaling
-                    if (onJournalAction) {
-                      onJournalAction(selectedDate, isEdit);
-                    } else {
-                      console.log(isEdit ? 'Edit response' : 'Add journal', selectedDate);
-                    }
-                  }}
-                  style={styles.tooltipButton}
-                />
+            {/* Scrollable Content */}
+            <ScrollView
+              style={styles.drawerScrollView}
+              contentContainerStyle={styles.drawerContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Journal Entries Section */}
+              <View style={styles.drawerSection}>
+                <Text style={styles.drawerSectionTitle}>Journal Entries</Text>
+                {selectedDate && selectedDate.entries && selectedDate.entries.length > 0 ? (
+                  <>
+                    {selectedDate.entries.map((entry, index) => (
+                      <View key={entry._id} style={styles.entryCard}>
+                        <View style={styles.entryCardLeft}>
+                          <View style={styles.entryNumberBadge}>
+                            <Text style={styles.entryNumberText}>{index + 1}</Text>
+                          </View>
+                          <View>
+                            <Text style={styles.entryValueLabel}>Reported Value</Text>
+                            <Text style={styles.entryValue}>{entry.reportedValue}</Text>
+                          </View>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.entryEditButton}
+                          onPress={() => {
+                            handleCloseTooltip();
+                            if (onJournalAction) {
+                              onJournalAction(selectedDate, true, entry);
+                            }
+                          }}
+                        >
+                          <Feather name="edit-2" size={18} color={colors.primary} />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                    <Button
+                      variant="primary"
+                      title="Add another journal entry"
+                      onPress={() => {
+                        handleCloseTooltip();
+                        if (onJournalAction) {
+                          onJournalAction(selectedDate, false);
+                        }
+                      }}
+                      style={styles.drawerButton}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.emptyText}>No journal entries for this day</Text>
+                    <Button
+                      variant="primary"
+                      title="Add journal entry"
+                      onPress={() => {
+                        handleCloseTooltip();
+                        if (onJournalAction) {
+                          onJournalAction(selectedDate, false);
+                        }
+                      }}
+                      style={styles.drawerButton}
+                    />
+                  </>
+                )}
               </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
+
+              {/* Scale Review Section - Only show if review exists */}
+              {selectedDate && (() => {
+                const selectedDateObj = new Date(selectedDate.year, selectedDate.month, selectedDate.dayNumber);
+                selectedDateObj.setHours(0, 0, 0, 0);
+                const reviewForDate = scaleReviews.find(review => {
+                  const reviewDate = new Date(review.time);
+                  reviewDate.setHours(0, 0, 0, 0);
+                  return reviewDate.getTime() === selectedDateObj.getTime();
+                });
+
+                return reviewForDate ? (
+                  <View style={styles.drawerSection}>
+                    <Text style={styles.drawerSectionTitle}>Scale Review</Text>
+                    <View style={styles.reviewCard}>
+                      <View style={styles.reviewCardContent}>
+                        <View style={styles.reviewBadge}>
+                          <Ionicons name="checkmark" size={20} color={colors.white} />
+                        </View>
+                        <Text style={styles.reviewCompletedText}>Review completed</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.reviewEditButton}
+                        onPress={() => {
+                          handleCloseTooltip();
+                          if (onScaleReviewAction) {
+                            onScaleReviewAction(selectedDate, reviewForDate);
+                          }
+                        }}
+                      >
+                        <Feather name="edit-2" size={18} color={colors.success} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : null;
+              })()}
+            </ScrollView>
+          </Animated.View>
+        </View>
       </Modal>
     </View>
   );
@@ -385,78 +659,184 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  legendDayContainer: {
+    position: 'relative',
+    width: 20,
+    height: 20,
+    marginRight: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   legendDot: {
     width: 16,
     height: 16,
     borderRadius: 8,
-    marginRight: 8,
+  },
+  legendReviewCircle: {
+    position: 'absolute',
+    bottom: 4,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: '#8B9FFF',
   },
   legendText: {
     fontSize: 14,
     color: '#111827',
   },
-  tooltipOverlay: {
+  drawerOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  drawerBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.modalOverlayDark,
+  },
+  drawerContainer: {
+    backgroundColor: colors.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingBottom: 34, // For safe area
+    maxHeight: '80%',
+    minHeight: 400,
+  },
+  drawerScrollView: {
+    flexGrow: 1,
+  },
+  drawerHandle: {
+    width: 40,
+    height: 4,
+    backgroundColor: colors.gray300,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginTop: 8,
+    marginBottom: 12,
+  },
+  drawerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  drawerDate: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  drawerCloseButton: {
+    padding: 4,
+  },
+  drawerContent: {
+    paddingHorizontal: 20,
+    paddingTop: 20,
+  },
+  drawerSection: {
+    marginBottom: 24,
+  },
+  drawerSectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    marginBottom: 12,
+  },
+  entryCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: colors.white,
+    borderRadius: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: colors.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 0,
+    elevation: 2,
+  },
+  entryCardLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  entryNumberBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: colors.primary,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  tooltipContainer: {
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 20,
-    minWidth: 250,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 6,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 0,
-    elevation: 8,
-    position: 'relative',
-  },
-  tooltipCloseButton: {
-    position: 'absolute',
-    top: 12,
-    right: 12,
-    padding: 4,
-    zIndex: 10,
-  },
-  tooltipDate: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
-    marginBottom: 12,
-  },
-  tooltipLabel: {
+  entryNumberText: {
     fontSize: 14,
-    color: '#111827',
-    fontWeight: '600',
-    marginBottom: 12,
+    fontWeight: '700',
+    color: colors.white,
   },
-  tooltipStatusContainer: {
+  entryValueLabel: {
+    fontSize: 12,
+    color: colors.textTertiary,
+    marginBottom: 2,
+  },
+  entryValue: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  entryEditButton: {
+    padding: 8,
+    borderRadius: 8,
+    backgroundColor: colors.primaryLight,
+  },
+  reviewEditButton: {
+    padding: 8,
+    borderRadius: 8,
+    backgroundColor: colors.successLight,
+  },
+  reviewCard: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: colors.white,
+    borderRadius: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: colors.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 0,
+    elevation: 2,
+  },
+  reviewCardContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#D1FAE5',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
+    gap: 12,
+  },
+  reviewBadge: {
+    width: 32,
+    height: 32,
     borderRadius: 16,
-    alignSelf: 'flex-start',
-    marginBottom: 20,
+    backgroundColor: colors.success,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  tooltipStatusCompleted: {
-    fontSize: 13,
-    color: '#059669',
+  reviewCompletedText: {
+    fontSize: 16,
     fontWeight: '600',
-    marginLeft: 6,
+    color: colors.textPrimary,
   },
-  tooltipStatus: {
+  emptyText: {
     fontSize: 14,
-    color: '#6B7280',
-    marginBottom: 20,
+    color: colors.textTertiary,
+    marginBottom: 16,
+    textAlign: 'center',
   },
-  tooltipButton: {
+  drawerButton: {
     marginTop: 4,
   },
 });

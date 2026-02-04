@@ -39,13 +39,17 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
   const [manualValue, setManualValue] = useState('');
   const scrollViewRef = useRef(null);
 
-  // Update selectedValue when initialValue changes (when editing)
+  // Update selectedValue when initialValue or activeScale changes (when editing)
   useEffect(() => {
-    if (initialValue !== undefined && initialValue !== null) {
-      console.log('Setting initial value for editing:', initialValue);
-      setSelectedValue(initialValue);
+    if (initialValue !== undefined && initialValue !== null && activeScale) {
+      console.log('Setting initial value for editing:', initialValue, 'with scale:', activeScale);
+      // Snap to nearest valid value if corrupted
+      const snappedValue = Math.round(initialValue / STEP) * STEP;
+      const clampedValue = Math.max(MIN_VALUE, Math.min(MAX_VALUE, snappedValue));
+      console.log('Snapped value:', snappedValue, 'Clamped value:', clampedValue);
+      setSelectedValue(clampedValue);
     }
-  }, [initialValue]);
+  }, [initialValue, STEP, MIN_VALUE, MAX_VALUE, activeScale]);
 
   // Log scale information for debugging
   useEffect(() => {
@@ -62,13 +66,27 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
     setSelectedValue(roundedValue);
   };
 
+  // Generate numbers based on interval
+  // Start with MIN_VALUE, then use intervals from 0 base
+  const numbers = [MIN_VALUE]; // Always include the minimum
+
+  // Calculate the first interval-aligned value after MIN_VALUE
+  const firstAlignedValue = Math.ceil(MIN_VALUE / STEP) * STEP;
+
+  // Add interval-aligned values
+  for (let i = firstAlignedValue; i <= MAX_VALUE; i += STEP) {
+    if (i !== MIN_VALUE) { // Don't add MIN_VALUE again
+      numbers.push(i);
+    }
+  }
+
   const handleCarouselScroll = (event) => {
     const { contentOffset } = event.nativeEvent;
     // Calculate which item index is centered
     const index = Math.round(contentOffset.x / ITEM_WIDTH);
-    // Convert index to value
-    const value = Math.max(MIN_VALUE, Math.min(MAX_VALUE, MIN_VALUE + index * STEP));
-    if (value !== selectedValue) {
+    // Get value directly from numbers array
+    const value = numbers[Math.min(index, numbers.length - 1)];
+    if (value !== undefined && value !== selectedValue) {
       setSelectedValue(value);
     }
   };
@@ -76,14 +94,16 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
   // Auto-center the carousel when selectedValue changes (e.g., from slider)
   useEffect(() => {
     if (scrollViewRef.current) {
-      const index = (selectedValue - MIN_VALUE) / STEP;
-      const targetOffset = index * ITEM_WIDTH;
-      scrollViewRef.current.scrollTo({
-        x: targetOffset,
-        animated: true,
-      });
+      const index = numbers.indexOf(selectedValue);
+      if (index !== -1) {
+        const targetOffset = index * ITEM_WIDTH;
+        scrollViewRef.current.scrollTo({
+          x: targetOffset,
+          animated: true,
+        });
+      }
     }
-  }, [selectedValue]);
+  }, [selectedValue, numbers]);
 
   const handleManualSubmit = () => {
     const numValue = parseInt(manualValue);
@@ -121,20 +141,6 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
       </View>
     );
   };
-
-  // Generate numbers based on interval
-  // Start with MIN_VALUE, then use intervals from 0 base
-  const numbers = [MIN_VALUE]; // Always include the minimum
-
-  // Calculate the first interval-aligned value after MIN_VALUE
-  const firstAlignedValue = Math.ceil(MIN_VALUE / STEP) * STEP;
-
-  // Add interval-aligned values
-  for (let i = firstAlignedValue; i <= MAX_VALUE; i += STEP) {
-    if (i !== MIN_VALUE) { // Don't add MIN_VALUE again
-      numbers.push(i);
-    }
-  }
 
   return (
     <SafeAreaView style={styles.container}>

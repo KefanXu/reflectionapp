@@ -21,9 +21,9 @@ import DrawingScreen from './DrawingScreen';
 import Button from './components/Button';
 import ScreenHeader from './components/ScreenHeader';
 import colors from './constants/colors';
-import { createJournalWithMedia, fetchActiveScale } from './utils/api';
+import { createJournalWithMedia, updateJournalWithMedia, fetchActiveScale } from './utils/api';
 
-export default function MoodDetailsScreen({ moodValue, activeScale, initialData, onNext, onBack, onClose }) {
+export default function MoodDetailsScreen({ moodValue, activeScale, initialData, isEdit, journalId, onNext, onBack, onClose }) {
   const [selectedOptions, setSelectedOptions] = useState({
     media: false,
     tags: false,
@@ -115,7 +115,7 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
       };
 
       // Add optional data if available
-      if (descriptionData) {
+      if (descriptionData && descriptionData.trim() !== '') {
         journalData.description = descriptionData;
       }
 
@@ -123,20 +123,26 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         journalData.tags = tagData;
       }
 
-      if (mediaData) {
+      if (mediaData && mediaData.length > 0) {
         journalData.media = mediaData;
       }
 
-      if (drawingData) {
+      if (drawingData && drawingData.uploadedImage) {
         journalData.drawing = drawingData;
       }
 
       console.log('Submitting journal:', journalData);
+      console.log('isEdit:', isEdit, 'journalId:', journalId);
 
-      // Submit to API
-      const response = await createJournalWithMedia(journalData);
-
-      console.log('Journal created successfully:', response);
+      // Submit to API - use update if editing, create if new
+      let response;
+      if (isEdit && journalId) {
+        response = await updateJournalWithMedia(journalId, journalData);
+        console.log('Journal updated successfully:', response);
+      } else {
+        response = await createJournalWithMedia(journalData);
+        console.log('Journal created successfully:', response);
+      }
 
       // Call onNext with success data
       onNext({

@@ -14,7 +14,7 @@ import Logo from './components/Logo';
 import Button from './components/Button';
 import colors from './constants/colors';
 import ScaleVisualizer from './components/ScaleVisualizer';
-import QuestionOption from './components/QuestionOption';
+import SingleSelectOptions from './components/SingleSelectOptions';
 
 export default function WeeklyReviewQuestion2Screen({
   initialAnswer,
@@ -22,19 +22,26 @@ export default function WeeklyReviewQuestion2Screen({
   onBack,
   onClose,
 }) {
-  const [selectedAnswer, setSelectedAnswer] = useState(initialAnswer || null);
+  const [selectedAnswer, setSelectedAnswer] = useState(
+    initialAnswer?.response ? parseInt(initialAnswer.response, 10) : null
+  );
+
+  const questionText = "How quick was this scale for you to use?";
 
   const options = [
-    { id: 5, text: 'Very easy' },
-    { id: 4, text: 'Easy' },
-    { id: 3, text: 'Neutral' },
-    { id: 2, text: 'Difficult' },
-    { id: 1, text: 'Very difficult' },
+    { value: 5, label: 'Very quick' },
+    { value: 4, label: 'Quick' },
+    { value: 3, label: 'Neutral' },
+    { value: 2, label: 'Slow' },
+    { value: 1, label: 'Very slow' },
   ];
 
   const handleNext = () => {
     if (selectedAnswer !== null) {
-      onNext(selectedAnswer);
+      onNext({
+        question: questionText,
+        response: selectedAnswer.toString(),
+      });
     }
   };
 
@@ -64,19 +71,16 @@ export default function WeeklyReviewQuestion2Screen({
 
         {/* Question Text */}
         <Text style={styles.questionText}>
-          How easy is the current scale to use for you?
+          {questionText}
         </Text>
 
         {/* Answer Options */}
         <View style={styles.optionsContainer}>
-          {options.map((option) => (
-            <QuestionOption
-              key={option.id}
-              text={option.text}
-              selected={selectedAnswer === option.id}
-              onPress={() => setSelectedAnswer(option.id)}
-            />
-          ))}
+          <SingleSelectOptions
+            options={options}
+            selectedValue={selectedAnswer}
+            onSelect={setSelectedAnswer}
+          />
         </View>
       </ScrollView>
 

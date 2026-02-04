@@ -36,7 +36,8 @@ import ReflectionCalendar from './components/ReflectionCalendar';
 import Button from './components/Button';
 import colors from './constants/colors';
 import calendarData from './data/calendarData.json';
-import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById } from './utils/api';
+import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById, fetchAllJournalRecords, fetchScaleRecords, createScaleReview, updateScaleReview, fetchJournalById } from './utils/api';
+import { requestNotificationPermissions, scheduleJournalReminders } from './utils/notificationService';
 
 export default function DashboardScreen() {
   const { user, logout } = useAuth();
@@ -65,9 +66,12 @@ export default function DashboardScreen() {
   const [showMenu, setShowMenu] = useState(false);
   const [editingJournalId, setEditingJournalId] = useState(null); // Track if we're editing an existing journal
   const [editingJournalData, setEditingJournalData] = useState(null); // Store the journal data being edited
+  const [selectedJournalDate, setSelectedJournalDate] = useState(null); // Store the selected date for new journal entries
+  const [editingScaleReviewId, setEditingScaleReviewId] = useState(null); // Track if we're editing an existing scale review
 
   // API data state
   const [journalRecords, setJournalRecords] = useState([]);
+  const [allJournalRecords, setAllJournalRecords] = useState([]);
   const [scaleReviews, setScaleReviews] = useState([]);
   const [activeScale, setActiveScale] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -84,20 +88,58 @@ export default function DashboardScreen() {
 
   // Fetch journal records and scale reviews for current month
   useEffect(() => {
+    console.log('[Dashboard] useEffect - Initial load for:', currentDisplayMonth.year, currentDisplayMonth.month);
     loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
     loadActiveScale();
+    loadAllJournalRecords();
   }, []);
+
+  // Reload month data whenever currentDisplayMonth changes
+  useEffect(() => {
+    console.log('[Dashboard] useEffect - currentDisplayMonth changed to:', currentDisplayMonth.year, currentDisplayMonth.month);
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+  }, [currentDisplayMonth.year, currentDisplayMonth.month]);
+
+  // Set up notifications based on user preferences
+  useEffect(() => {
+    const setupNotifications = async () => {
+      if (!user || !user.preferences) {
+        console.log('[Notifications] No user preferences available yet');
+        return;
+      }
+
+      console.log('[Notifications] Setting up notifications for user');
+
+      // Request permissions
+      const hasPermission = await requestNotificationPermissions();
+
+      if (hasPermission) {
+        console.log('[Notifications] Permission granted, scheduling reminders');
+        await scheduleJournalReminders(user.preferences);
+      } else {
+        console.log('[Notifications] Permission denied, cannot schedule reminders');
+      }
+    };
+
+    setupNotifications();
+  }, [user?.preferences]);
 
   // Load active reflection scale
   const loadActiveScale = async () => {
     try {
+      console.log('[Dashboard] ===== LOADING ACTIVE SCALE =====');
       setIsLoadingScale(true);
       setHasScaleError(false);
 
       const scale = await fetchActiveScale();
+      console.log('[Dashboard] Fetched active scale:', scale);
+      console.log('[Dashboard] Active scale ID:', scale?._id);
+      console.log('[Dashboard] Active scale status:', scale?.status);
+      console.log('[Dashboard] Active scale isActive:', scale?.isActive);
       setActiveScale(scale);
+      console.log('[Dashboard] ===== ACTIVE SCALE LOADED =====');
     } catch (error) {
-      console.error('Error loading active scale:', error);
+      console.error('[Dashboard] Error loading active scale:', error);
 
       // Handle 401 Unauthorized - logout user
       if (error.isUnauthorized || error.status === 401) {
@@ -108,13 +150,82 @@ export default function DashboardScreen() {
 
       setHasScaleError(true);
       setActiveScale(null);
+      console.log('[Dashboard] Set activeScale to null due to error');
     } finally {
       setIsLoadingScale(false);
     }
   };
 
+  // Load all journal records for trend visualizations
+  const loadAllJournalRecords = async () => {
+    try {
+      const allRecords = await fetchAllJournalRecords();
+      console.log('Loaded all journal records:', allRecords.length, 'records');
+      console.log('Sample record:', allRecords[0]);
+
+      // Get unique scale IDs that need to be fetched
+      const scaleIds = new Set();
+      allRecords.forEach(record => {
+        if (record.reportingScaleId && typeof record.reportingScaleId === 'string') {
+          scaleIds.add(record.reportingScaleId);
+        }
+      });
+
+      console.log('Fetching', scaleIds.size, 'unique scales');
+
+      // Fetch all unique scales in parallel
+      const scaleMap = new Map();
+      await Promise.all(
+        Array.from(scaleIds).map(async (scaleId) => {
+          try {
+            const scale = await fetchScaleById(scaleId);
+            scaleMap.set(scaleId, scale);
+          } catch (error) {
+            console.error('Failed to fetch scale:', scaleId, error);
+          }
+        })
+      );
+
+      // Populate scale data for each record
+      const recordsWithScales = allRecords.map(record => {
+        // If scale is already populated, return as-is
+        if (record.reportingScaleId && typeof record.reportingScaleId === 'object') {
+          return record;
+        }
+
+        // If scale is just an ID, get it from the map
+        if (record.reportingScaleId && typeof record.reportingScaleId === 'string') {
+          const scale = scaleMap.get(record.reportingScaleId);
+          if (scale) {
+            return {
+              ...record,
+              reportingScaleId: scale,
+            };
+          }
+        }
+
+        return record;
+      });
+
+      console.log('Records with populated scales:', recordsWithScales.length);
+      setAllJournalRecords(recordsWithScales);
+    } catch (error) {
+      console.error('Error loading all journal records:', error);
+
+      // Handle 401 Unauthorized - logout user
+      if (error.isUnauthorized || error.status === 401) {
+        alert('Your session has expired. Please login again.');
+        logout();
+        return;
+      }
+
+      setAllJournalRecords([]);
+    }
+  };
+
   const loadMonthData = async (year, month) => {
     try {
+      console.log('[Dashboard] loadMonthData - Loading data for:', year, month);
       setIsLoading(true);
       setHasError(false);
 
@@ -131,6 +242,10 @@ export default function DashboardScreen() {
 
       // Fetch both in parallel
       const [journals, reviews] = await Promise.all([journalsPromise, reviewsPromise]);
+
+      console.log('[Dashboard] loadMonthData - Fetched journals:', journals.length, 'records');
+      console.log('[Dashboard] loadMonthData - Sample journal:', journals[0]);
+      console.log('[Dashboard] loadMonthData - Fetched reviews:', reviews.length, 'records');
 
       setJournalRecords(journals);
       setScaleReviews(reviews);
@@ -164,17 +279,46 @@ export default function DashboardScreen() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    return journalRecords.some(record => {
+    console.log('[Dashboard] Checking if today has journal. Today:', today.toDateString());
+    console.log('[Dashboard] journalRecords:', journalRecords.length, 'records');
+    journalRecords.forEach(record => {
+      const journalDate = new Date(record.journalDate);
+      console.log('[Dashboard] Record journalDate:', journalDate.toDateString());
+    });
+
+    const hasJournal = journalRecords.some(record => {
       const journalDate = new Date(record.journalDate);
       journalDate.setHours(0, 0, 0, 0);
       return journalDate.getTime() === today.getTime();
     });
+
+    console.log('[Dashboard] hasTodayJournal:', hasJournal);
+    return hasJournal;
   };
 
-  // Check if today is a weekly review day (Saturday)
-  const isTodayWeeklyReviewDay = () => {
+  // Check if today is a scheduled review day (every 7 days from first journal)
+  const isTodayReviewDay = () => {
+    if (!allJournalRecords || allJournalRecords.length === 0) {
+      return false;
+    }
+
     const today = new Date();
-    return today.getDay() === 6; // 6 = Saturday
+    today.setHours(0, 0, 0, 0);
+
+    // Find the first journal entry ever
+    const sortedJournals = [...allJournalRecords].sort((a, b) => {
+      return new Date(a.created || a.createdAt) - new Date(b.created || b.createdAt);
+    });
+
+    const firstJournalDate = new Date(sortedJournals[0].created || sortedJournals[0].createdAt);
+    firstJournalDate.setHours(0, 0, 0, 0);
+
+    // Check if today is a multiple of 7 days from first journal
+    const dayInMs = 24 * 60 * 60 * 1000;
+    const daysSinceFirst = Math.floor((today.getTime() - firstJournalDate.getTime()) / dayInMs);
+
+    // First review is 7 days after first journal, then every 7 days
+    return daysSinceFirst > 0 && (daysSinceFirst % 7 === 0);
   };
 
   // Check if today's scale review exists
@@ -200,12 +344,12 @@ export default function DashboardScreen() {
     const tasks = [];
     const today = new Date();
 
-    // Show "Weekly scale review" only if today is Saturday AND review doesn't exist
-    if (isTodayWeeklyReviewDay() && !hasTodayScaleReview()) {
+    // Show "Review your reflection scale" if today is a scheduled review day AND review doesn't exist
+    if (isTodayReviewDay() && !hasTodayScaleReview()) {
       tasks.push({
         id: 1,
         date: formatDate(today),
-        task: 'Weekly scale review',
+        task: 'Review your reflection scale',
         action: 'weeklyReview',
       });
     }
@@ -251,17 +395,30 @@ export default function DashboardScreen() {
         return;
       }
 
+      // Ensure tags is always an array
+      console.log('[Journal] tagData before processing:', tagData, 'type:', typeof tagData);
+      const tags = Array.isArray(tagData) ? tagData : (tagData ? [tagData] : []);
+      console.log('[Journal] tags after processing:', tags);
+
       // Prepare journal entry data matching the API schema
       const journalEntry = {
         reportingScaleId: editingJournalData?.reportingScaleId?._id || editingJournalData?.reportingScaleId || currentActiveScale._id,
         reportedValue: moodValue,
-        journalDate: editingJournalData?.journalDate || new Date().toISOString(),
-        description: descriptionData || '',
-        tags: tagData || [],
-        mediaLinks: mediaData || [],
-        // Add drawing data if needed
-        // drawing: drawingData,
+        journalDate: editingJournalData?.journalDate || selectedJournalDate || new Date().toISOString(),
       };
+
+      // Only add optional fields if they have values
+      if (descriptionData && descriptionData.trim()) {
+        journalEntry.description = descriptionData.trim();
+      }
+
+      if (tags && tags.length > 0) {
+        journalEntry.tags = tags;
+      }
+
+      if (mediaData && Array.isArray(mediaData) && mediaData.length > 0) {
+        journalEntry.mediaLinks = mediaData;
+      }
 
       console.log(editingJournalId ? 'Updating' : 'Creating', 'journal entry:', journalEntry);
 
@@ -275,15 +432,18 @@ export default function DashboardScreen() {
         console.log('Mood journal saved successfully:', result);
       }
 
-      // Clear edit state
+      // Clear edit state and selected date
       setEditingJournalId(null);
       setEditingJournalData(null);
+      setSelectedJournalDate(null);
 
       // Show success screen immediately
       setShowSuccess(true);
 
       // Reload month data in the background to update UI (includes journals and scale reviews)
       loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+      // Reload all journal records for trend visualizations
+      loadAllJournalRecords();
     } catch (error) {
       console.error('Error saving mood journal:', error);
 
@@ -304,6 +464,7 @@ export default function DashboardScreen() {
     // Clear any edit state when starting a new journal
     setEditingJournalId(null);
     setEditingJournalData(null);
+    setSelectedJournalDate(null);
     setShowMoodJournal(true);
   };
 
@@ -313,9 +474,10 @@ export default function DashboardScreen() {
 
   const handleMoodJournalClose = () => {
     setShowMoodJournal(false);
-    // Clear edit state on close
+    // Clear edit state and selected date on close
     setEditingJournalId(null);
     setEditingJournalData(null);
+    setSelectedJournalDate(null);
   };
 
   const handleMoodJournalNext = (value) => {
@@ -350,6 +512,7 @@ export default function DashboardScreen() {
     setShowMoodJournal(false);
     setEditingJournalId(null);
     setEditingJournalData(null);
+    setSelectedJournalDate(null);
   };
 
   const handleMoodDetailsNext = (data) => {
@@ -365,14 +528,22 @@ export default function DashboardScreen() {
     setMoodData(null);
     setEditingJournalId(null);
     setEditingJournalData(null);
+    setSelectedJournalDate(null);
+
+    // Refresh data when returning to dashboard
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+    loadAllJournalRecords();
   };
 
-  const handleSuccessEditResponse = () => {
+  const handleSuccessEditResponse = async () => {
     setShowSuccess(false);
-    setShowMoodDetails(false);
-    setMoodValue(null);
-    setMoodData(null);
-    // Go back to mood journal screen to edit (keep editing state)
+
+    // Refresh data in the background to get the latest journal entry
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+    loadAllJournalRecords();
+
+    // Keep the editing state and go back to mood journal screen
+    // (editingJournalId, editingJournalData, and moodValue are already set)
     setShowMoodJournal(true);
   };
 
@@ -458,13 +629,20 @@ export default function DashboardScreen() {
   };
 
   // Question 4 handlers
-  const handleQuestion4Next = (answer) => {
+  const handleQuestion4Next = async (answer) => {
     const finalAnswers = { ...weeklyReviewAnswers, question4: answer };
     setWeeklyReviewAnswers(finalAnswers);
 
     // All questions completed - submit answers
     console.log('Weekly review completed with answers:', finalAnswers);
-    // TODO: Submit answers to API
+
+    // Submit to API
+    try {
+      await submitWeeklyReviewAnswers(finalAnswers);
+    } catch (error) {
+      console.error('Failed to submit weekly review:', error);
+      // Continue to completion screen even if submission fails
+    }
 
     // Show completion screen
     setShowWeeklyQuestion4(false);
@@ -477,79 +655,111 @@ export default function DashboardScreen() {
   };
 
   // API submission function
-  const submitWeeklyReviewAnswers = async (answers, wantsToChangeScale) => {
+  const submitWeeklyReviewAnswers = async (answers) => {
     try {
-      // TODO: Replace with your actual API endpoint
-      const response = await fetch('YOUR_API_ENDPOINT/weekly-review', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          // Add authorization header if needed
-          // 'Authorization': `Bearer ${userToken}`,
-        },
-        body: JSON.stringify({
-          userId: user?.id,
-          answers: answers,
-          wantsToChangeScale: wantsToChangeScale,
-          timestamp: new Date().toISOString(),
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to submit weekly review');
+      if (!activeScale?._id) {
+        throw new Error('No active scale found');
       }
 
-      const result = await response.json();
-      console.log('Weekly review submitted successfully:', result);
+      // Format the questions array from the answers object
+      const questions = [
+        answers.question1,
+        answers.question2,
+        answers.question3,
+        answers.question4,
+      ].filter(q => q !== null && q !== undefined);
+
+      const reviewData = {
+        reportingScaleId: activeScale._id,
+        questions: questions,
+      };
+
+      let result;
+      if (editingScaleReviewId) {
+        // Update existing review
+        console.log('Updating scale review:', editingScaleReviewId, reviewData);
+        result = await updateScaleReview(editingScaleReviewId, reviewData);
+        console.log('Scale review updated successfully:', result);
+      } else {
+        // Create new review
+        console.log('Creating new scale review:', reviewData);
+        result = await createScaleReview(reviewData);
+        console.log('Scale review created successfully:', result);
+      }
+
+      // Clear editing state
+      setEditingScaleReviewId(null);
+
+      // Reload scale reviews for the current month
+      await loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+
       return result;
     } catch (error) {
       console.error('Error submitting weekly review:', error);
-      // Handle error (show alert, etc.)
+
+      // Handle 401 Unauthorized - logout user
+      if (error.isUnauthorized || error.status === 401) {
+        Alert.alert('Session Expired', 'Your session has expired. Please login again.');
+        logout();
+        return;
+      }
+
+      // Show error alert to user
+      Alert.alert(
+        'Submission Error',
+        'Failed to submit your weekly review. Please try again.',
+        [{ text: 'OK' }]
+      );
       throw error;
     }
   };
 
   // Completion screen handlers
-  const handleCompletionYes = async () => {
+  const handleCompletionYes = () => {
     console.log('User wants to try a different scale');
 
-    // Submit answers to API
-    try {
-      await submitWeeklyReviewAnswers(weeklyReviewAnswers, true);
-    } catch (error) {
-      console.error('Failed to submit answers:', error);
-    }
-
-    // Navigate to scale change screen
+    // Navigate to scale change screen (from weekly review context)
     setShowWeeklyCompletion(false);
     setShowChangeScale(true);
+    setCreateScaleSource('weeklyReview'); // Track that we're in weekly review flow
   };
 
-  const handleCompletionNo = async () => {
+  const handleCompletionNo = () => {
     console.log('User wants to keep current scale');
-
-    // Submit answers to API
-    try {
-      await submitWeeklyReviewAnswers(weeklyReviewAnswers, false);
-    } catch (error) {
-      console.error('Failed to submit answers:', error);
-    }
 
     handleWeeklyReviewClose();
   };
 
   // Change scale screen handlers
-  const handleUseSelectedScale = async () => {
+  const handleUseSelectedScale = async (updatedScale) => {
     const startTime = Date.now();
     console.log('[Dashboard] handleUseSelectedScale called at:', startTime);
+    console.log('[Dashboard] Updated scale passed from ChangeScale:', updatedScale);
 
-    // Reload the active scale from the API to get fresh data
-    await loadActiveScale();
+    // If we received the updated scale from the API response, use it directly
+    // This avoids a race condition where GET /scale/active returns 404
+    if (updatedScale) {
+      console.log('[Dashboard] Using scale from update response instead of fetching');
+      setActiveScale(updatedScale);
+      setIsLoadingScale(false);
+      setHasScaleError(false);
+    } else {
+      // Fallback: Reload the active scale from the API
+      console.log('[Dashboard] No scale provided, fetching from API');
+      await loadActiveScale();
+    }
 
     const afterLoadTime = Date.now();
-    console.log('[Dashboard] loadActiveScale completed in', afterLoadTime - startTime, 'ms');
+    console.log('[Dashboard] Scale update completed in', afterLoadTime - startTime, 'ms');
 
-    handleWeeklyReviewClose();
+    // If we're in weekly review flow, close everything
+    if (createScaleSource === 'weeklyReview') {
+      handleWeeklyReviewClose();
+      setCreateScaleSource(null);
+    } else {
+      // Otherwise just close the change scale screen
+      setShowChangeScale(false);
+    }
 
     const endTime = Date.now();
     console.log('[Dashboard] handleUseSelectedScale total time:', endTime - startTime, 'ms');
@@ -557,13 +767,21 @@ export default function DashboardScreen() {
 
   const handleCreateNewScale = () => {
     // Navigate to OnboardingScreen4 to create new scale
-    setCreateScaleSource('changeScale');
+    const previousSource = createScaleSource || 'changeScale';
+    setCreateScaleSource(previousSource);
     setShowChangeScale(false);
     setShowCreateScale(true);
   };
 
   const handleChangeScaleClose = () => {
-    handleWeeklyReviewClose();
+    // If we're in weekly review flow, close everything
+    if (createScaleSource === 'weeklyReview') {
+      handleWeeklyReviewClose();
+      setCreateScaleSource(null);
+    } else {
+      // Otherwise just close the change scale screen
+      setShowChangeScale(false);
+    }
   };
 
   const handleTodoAction = (action) => {
@@ -578,9 +796,27 @@ export default function DashboardScreen() {
     setShowChangeScale(true);
   };
 
-  const handleCreateScale = () => {
-    setCreateScaleSource('dashboard');
-    setShowCreateScale(true);
+  const handleCreateScale = async () => {
+    try {
+      // Check if any scales exist for this user
+      const existingScales = await fetchScaleRecords();
+
+      if (existingScales && existingScales.length > 0) {
+        // Scales exist, go to change scale screen
+        console.log('User has', existingScales.length, 'existing scales, showing change scale screen');
+        setShowChangeScale(true);
+      } else {
+        // No scales, go to create scale screen
+        console.log('User has no scales, showing create scale screen');
+        setCreateScaleSource('dashboard');
+        setShowCreateScale(true);
+      }
+    } catch (error) {
+      console.error('Error checking for existing scales:', error);
+      // On error, default to create scale screen
+      setCreateScaleSource('dashboard');
+      setShowCreateScale(true);
+    }
   };
 
   const handleCreateScaleBack = () => {
@@ -603,36 +839,44 @@ export default function DashboardScreen() {
     setShowAccountSettings(false);
   };
 
-  const handleCalendarJournalAction = async (date, isEdit) => {
-    console.log('Calendar journal action:', { date, isEdit, isPhase2Enabled });
+  const handleCalendarJournalAction = async (date, isEdit, journalEntry = null) => {
+    console.log('Calendar journal action:', { date, isEdit, journalEntry, isPhase2Enabled });
 
     if (isEdit) {
-      // Find the existing journal entry for this date
-      const selectedDate = new Date(date.year, date.month, date.dayNumber);
-      selectedDate.setHours(0, 0, 0, 0);
+      // Use the specific journal entry passed, or find the first one for this date (fallback)
+      let existingJournal = journalEntry;
 
-      const existingJournal = journalRecords.find(record => {
-        const journalDate = new Date(record.journalDate);
-        journalDate.setHours(0, 0, 0, 0);
-        return journalDate.getTime() === selectedDate.getTime();
-      });
+      if (!existingJournal) {
+        const selectedDate = new Date(date.year, date.month, date.dayNumber);
+        selectedDate.setHours(0, 0, 0, 0);
+
+        existingJournal = journalRecords.find(record => {
+          const journalDate = new Date(record.journalDate);
+          journalDate.setHours(0, 0, 0, 0);
+          return journalDate.getTime() === selectedDate.getTime();
+        });
+      }
 
       if (existingJournal) {
         console.log('Found existing journal to edit:', existingJournal);
 
-        // Fetch the scale that was used for this journal
+        // Fetch full journal details with description, tags, media, etc.
         try {
+          console.log('Fetching full journal details for:', existingJournal._id);
+          const fullJournalData = await fetchJournalById(existingJournal._id);
+          console.log('Full journal data:', fullJournalData);
+
           let journalScale;
           let scaleId;
 
           // Get the scale ID from the journal
-          if (existingJournal.reportingScaleId && typeof existingJournal.reportingScaleId === 'object') {
+          if (fullJournalData.reportingScaleId && typeof fullJournalData.reportingScaleId === 'object') {
             // Backend populated the scale object
             console.log('Scale already populated in journal');
-            journalScale = existingJournal.reportingScaleId;
-          } else if (existingJournal.reportingScaleId && typeof existingJournal.reportingScaleId === 'string') {
+            journalScale = fullJournalData.reportingScaleId;
+          } else if (fullJournalData.reportingScaleId && typeof fullJournalData.reportingScaleId === 'string') {
             // Backend returned just the ID, fetch the full scale
-            scaleId = existingJournal.reportingScaleId;
+            scaleId = fullJournalData.reportingScaleId;
             console.log('Fetching scale by ID:', scaleId);
             journalScale = await fetchScaleById(scaleId);
             console.log('Fetched scale:', journalScale);
@@ -660,24 +904,24 @@ export default function DashboardScreen() {
             min: journalScale.min,
             max: journalScale.max,
             interval: journalScale.interval,
-            reportedValue: existingJournal.reportedValue
+            reportedValue: fullJournalData.reportedValue
           });
 
           setActiveScale(journalScale);
+
+          // Set editing state AFTER loading scale with full journal data
+          setEditingJournalId(fullJournalData._id);
+          setEditingJournalData(fullJournalData);
+          setMoodValue(fullJournalData.reportedValue);
         } catch (error) {
-          console.error('Error loading scale for journal:', error);
+          console.error('Error loading journal details:', error);
           Alert.alert(
             'Error',
-            'Failed to load the scale for this journal entry. Please try again.',
+            'Failed to load the journal details. Please try again.',
             [{ text: 'OK' }]
           );
           return;
         }
-
-        // Set editing state AFTER loading scale
-        setEditingJournalId(existingJournal._id);
-        setEditingJournalData(existingJournal);
-        setMoodValue(existingJournal.reportedValue);
 
         // Always show MoodJournalScreen first to allow user to see/edit the value
         // Then they can proceed to details if in Phase 2
@@ -687,9 +931,14 @@ export default function DashboardScreen() {
         alert('No journal entry found for this date');
       }
     } else {
-      // New journal entry
+      // New journal entry - set the selected date
       setEditingJournalId(null);
       setEditingJournalData(null);
+
+      // Create a date object for the selected date
+      const selectedDate = new Date(date.year, date.month, date.dayNumber);
+      setSelectedJournalDate(selectedDate.toISOString());
+
       setShowMoodJournal(true);
     }
   };
@@ -700,6 +949,37 @@ export default function DashboardScreen() {
       <AccountSettingsScreen onBack={handleAccountSettingsBack} />
     );
   }
+
+  const handleCalendarScaleReviewAction = (date, reviewData) => {
+    console.log('Calendar scale review action:', { date, reviewData });
+
+    if (reviewData) {
+      // Edit existing review - prepopulate answers from reviewData.questions
+      console.log('Editing scale review with data:', reviewData.questions, 'ID:', reviewData._id);
+
+      // Map the questions array to the answers object format
+      const answers = {
+        question1: reviewData.questions[0] || null,
+        question2: reviewData.questions[1] || null,
+        question3: reviewData.questions[2] || null,
+        question4: reviewData.questions[3] || null,
+      };
+
+      setEditingScaleReviewId(reviewData._id);
+      setWeeklyReviewAnswers(answers);
+      setShowWeeklyReview(true);
+    } else {
+      // Create new review - reset answers and editing state
+      setEditingScaleReviewId(null);
+      setWeeklyReviewAnswers({
+        question1: null,
+        question2: null,
+        question3: null,
+        question4: null,
+      });
+      setShowWeeklyReview(true);
+    }
+  };
 
   // Show create scale screen if active
   if (showCreateScale) {
@@ -792,6 +1072,7 @@ export default function DashboardScreen() {
   if (showWeeklyReview) {
     return (
       <WeeklyScaleReviewScreen
+        activeScale={activeScale}
         onNext={handleWeeklyReviewNext}
         onBack={handleWeeklyReviewBack}
         onClose={handleWeeklyReviewClose}
@@ -805,6 +1086,8 @@ export default function DashboardScreen() {
       <SuccessScreen
         onBackToDashboard={handleSuccessBackToDashboard}
         onEditResponse={handleSuccessEditResponse}
+        isEdit={editingJournalId !== null}
+        journalDate={editingJournalData?.journalDate || selectedJournalDate}
       />
     );
   }
@@ -816,6 +1099,8 @@ export default function DashboardScreen() {
         moodValue={moodValue}
         activeScale={activeScale}
         initialData={editingJournalData}
+        isEdit={!!editingJournalId}
+        journalId={editingJournalId}
         onNext={handleMoodDetailsNext}
         onBack={handleMoodDetailsBack}
         onClose={handleMoodDetailsClose}
@@ -938,24 +1223,35 @@ export default function DashboardScreen() {
               <ActivityIndicator size="large" color={colors.primary} />
               <Text style={styles.loadingText}>Loading trends...</Text>
             </View>
+          ) : allJournalRecords.length === 0 ? (
+            <View style={styles.zeroStateContainer}>
+              <Ionicons name="analytics-outline" size={48} color={colors.textTertiary} />
+              <Text style={styles.zeroStateTitle}>No trends yet</Text>
+              <Text style={styles.zeroStateText}>Start journaling to see your mood trends</Text>
+            </View>
           ) : (
             <>
-              {/* Scale Trend Visualization - Using dummy data temporarily */}
-              <ScaleTrendVisualization data={null} />
+              {/* Scale Trend Visualization - Using real data */}
+              <ScaleTrendVisualization data={allJournalRecords} />
 
-              {/* Normalized Value Visualization - Using dummy data temporarily */}
-              <NormalizedValueVisualization data={null} />
+              {/* Normalized Value Visualization - Using real data */}
+              <NormalizedValueVisualization data={allJournalRecords} />
             </>
           )}
         </View>
 
         {/* Reflection Calendar Section */}
         <View style={styles.section}>
+          {console.log('[Dashboard] Rendering calendar with allJournalRecords:', allJournalRecords.length, 'records')}
+          {console.log('[Dashboard] Sample allJournalRecord:', allJournalRecords[0])}
           <ReflectionCalendar
             reflectionInterval={7}
             journalRecords={journalRecords}
+            allJournalRecords={allJournalRecords}
+            scaleReviews={scaleReviews}
             onMonthChange={handleCalendarMonthChange}
             onJournalAction={handleCalendarJournalAction}
+            onScaleReviewAction={handleCalendarScaleReviewAction}
           />
         </View>
 
@@ -1012,10 +1308,31 @@ export default function DashboardScreen() {
                 title="View all scales"
                 onPress={handleViewAllScales}
               />
+
+              <View style={{ marginTop: 12 }}>
+                <Button
+                  variant="secondary"
+                  title="Review my reflection scale"
+                  onPress={handleWeeklyReview}
+                />
+              </View>
             </>
           )}
         </View>
       </ScrollView>
+
+      {/* Floating Action Button */}
+      <TouchableOpacity
+        style={styles.fab}
+        onPress={() => {
+          setEditingJournalId(null);
+          setEditingJournalData(null);
+          setSelectedJournalDate(new Date().toISOString());
+          setShowMoodJournal(true);
+        }}
+      >
+        <Ionicons name="add" size={28} color={colors.white} />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -1227,5 +1544,24 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
     textAlign: 'center',
     paddingHorizontal: 20,
+  },
+  fab: {
+    position: 'absolute',
+    right: 20,
+    bottom: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: colors.primary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: colors.black,
+    shadowOffset: {
+      width: 0,
+      height: 4,
+    },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 8,
   },
 }); 

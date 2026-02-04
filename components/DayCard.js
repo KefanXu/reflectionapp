@@ -1,13 +1,25 @@
 import React from 'react';
-import { StyleSheet, View, Text } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import colors from '../constants/colors';
 
 function PieChart({ value, maxValue }) {
-  const percentage = value / maxValue;
+  // Handle edge cases
+  if (!value || !maxValue || maxValue === 0) {
+    return (
+      <Svg width={40} height={40} viewBox="0 0 40 40">
+        <Circle
+          cx={20}
+          cy={20}
+          r={20}
+          fill={colors.indigo100}
+        />
+      </Svg>
+    );
+  }
+
+  const percentage = Math.min(Math.max(value / maxValue, 0), 1); // Clamp between 0 and 1
   const radius = 20;
-  const strokeWidth = radius * 2;
-  const normalizedRadius = radius - strokeWidth / 2;
-  const circumference = normalizedRadius * 2 * Math.PI;
 
   // Calculate the path for the pie chart
   const angle = percentage * 360;
@@ -17,6 +29,20 @@ function PieChart({ value, maxValue }) {
   const y = radius + Math.sin(radians) * radius;
 
   const largeArcFlag = angle > 180 ? 1 : 0;
+
+  // If percentage is 1 (100%), draw a full circle to avoid path issues
+  if (percentage >= 0.999) {
+    return (
+      <Svg width={40} height={40} viewBox="0 0 40 40">
+        <Circle
+          cx={radius}
+          cy={radius}
+          r={radius}
+          fill={colors.indigo500}
+        />
+      </Svg>
+    );
+  }
 
   const pathData = `
     M ${radius} ${radius}
@@ -31,67 +57,59 @@ function PieChart({ value, maxValue }) {
         cx={radius}
         cy={radius}
         r={radius}
-        fill="#C7D2FE"
+        fill={colors.indigo100}
       />
       <Path
         d={pathData}
-        fill="#6366F1"
+        fill={colors.indigo500}
       />
     </Svg>
   );
 }
 
-export default function DayCard({ dayNumber, date, value, maxValue }) {
+export default function DayCard({ date, value, maxValue, onPress }) {
+  // Provide defaults for undefined values
+  const displayValue = value ?? 0;
+  const displayMaxValue = maxValue;
+  const displayDate = date ?? 'Unknown date';
+
+  const CardWrapper = onPress ? TouchableOpacity : View;
+
   return (
-    <View style={styles.card}>
+    <CardWrapper style={styles.card} onPress={onPress} activeOpacity={0.7}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.dayLabel}>Day {dayNumber.toString().padStart(2, '0')}</Text>
-          <Text style={styles.dateText}>{date}</Text>
-        </View>
-        <PieChart value={value} maxValue={maxValue} />
+        <Text style={styles.dateText}>{displayDate}</Text>
+        <PieChart value={displayValue} maxValue={displayMaxValue} />
       </View>
       <Text style={styles.valueText}>
-        {value}/{maxValue}
+        {displayValue}/{displayMaxValue}
       </Text>
-    </View>
+    </CardWrapper>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: 'white',
+    backgroundColor: colors.white,
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 1,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     marginBottom: 12,
-  },
-  dayLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#111827',
-    marginBottom: 2,
   },
   dateText: {
     fontSize: 12,
-    color: '#6B7280',
+    color: colors.textTertiary,
+    flex: 1,
+    marginRight: 8,
   },
   valueText: {
     fontSize: 32,
     fontWeight: 'bold',
-    color: '#111827',
+    color: colors.textPrimary,
   },
 });

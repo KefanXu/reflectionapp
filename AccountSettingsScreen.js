@@ -20,6 +20,7 @@ import colors from './constants/colors';
 import { useAuth } from './AuthContext';
 import { usePhase } from './PhaseContext';
 import PreferencesEditFlow from './PreferencesEditFlow';
+import { changePassword } from './utils/api';
 
 export default function AccountSettingsScreen({ onBack }) {
   const { user } = useAuth();
@@ -53,16 +54,39 @@ export default function AccountSettingsScreen({ onBack }) {
     setIsUpdatingPassword(true);
 
     try {
-      // TODO: Add API call to update password
-      // await updatePassword({ currentPassword, newPassword });
+      console.log('[AccountSettings] Changing password...');
 
-      Alert.alert('Success', 'Password updated successfully');
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
+      await changePassword({
+        currentPassword,
+        newPassword,
+      });
+
+      console.log('[AccountSettings] Password changed successfully');
+
+      Alert.alert('Success', 'Password updated successfully', [
+        {
+          text: 'OK',
+          onPress: () => {
+            setCurrentPassword('');
+            setNewPassword('');
+            setConfirmPassword('');
+          }
+        }
+      ]);
     } catch (error) {
-      console.error('Error updating password:', error);
-      Alert.alert('Error', error.message || 'Failed to update password');
+      console.error('[AccountSettings] Error updating password:', error);
+
+      let errorMessage = 'Failed to update password';
+
+      if (error.status === 401 || error.status === 498) {
+        errorMessage = 'Current password is incorrect';
+      } else if (error.message) {
+        errorMessage = error.message;
+      } else if (error.data?.message) {
+        errorMessage = error.data.message;
+      }
+
+      Alert.alert('Error', errorMessage);
     } finally {
       setIsUpdatingPassword(false);
     }

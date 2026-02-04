@@ -33,20 +33,35 @@ function AppContent() {
     });
   }, [logout]);
 
+  // Debug logging
+  useEffect(() => {
+    console.log('[App] Render decision:', {
+      isLoading,
+      isAuthenticated,
+      userOnboardingComplete: user?.onboardingComplete,
+      contextOnboardingComplete: onboardingComplete,
+      userId: user?.id,
+      userEmail: user?.email
+    });
+  }, [isLoading, isAuthenticated, user, onboardingComplete]);
+
   if (isLoading) {
     return null; // Or a loading screen
   }
 
   if (!isAuthenticated) {
+    console.log('[App] Showing LoginScreen');
     return <LoginScreen />;
   }
 
   // Check if user has completed onboarding
   // Skip onboarding if user.onboardingComplete is true
   if (isAuthenticated && user && !user.onboardingComplete && !onboardingComplete) {
+    console.log('[App] Showing OnboardingFlow');
     return <OnboardingFlow />;
   }
 
+  console.log('[App] Showing DashboardScreen');
   return <DashboardScreen />;
 }
 

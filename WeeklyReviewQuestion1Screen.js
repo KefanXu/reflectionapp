@@ -12,7 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import Logo from './components/Logo';
 import ScaleVisualizer from './components/ScaleVisualizer';
-import QuestionOption from './components/QuestionOption';
+import SingleSelectOptions from './components/SingleSelectOptions';
 import Button from './components/Button';
 import colors from './constants/colors';
 
@@ -22,21 +22,26 @@ export default function WeeklyReviewQuestion1Screen({
   onBack,
   onClose,
 }) {
-  const [selectedAnswer, setSelectedAnswer] = useState(initialAnswer || null);
+  const [selectedAnswer, setSelectedAnswer] = useState(
+    initialAnswer?.response ? parseInt(initialAnswer.response, 10) : null
+  );
+
+  const questionText = "To what extent does the current scale reflect the full range of how you express yourself?";
 
   const options = [
-    { id: 7, text: '7. Very satisfied' },
-    { id: 6, text: '6. Satisfied' },
-    { id: 5, text: '5. Somewhat satisfied' },
-    { id: 4, text: '4. Neutral' },
-    { id: 3, text: '3. Somewhat dissatisfied' },
-    { id: 2, text: '2. Dissatisfied' },
-    { id: 1, text: '1. Very dissatisfied' },
+    { value: 5, label: 'Very satisfied' },
+    { value: 4, label: 'Satisfied' },
+    { value: 3, label: 'Neutral' },
+    { value: 2, label: 'Dissatisfied' },
+    { value: 1, label: 'Very dissatisfied' },
   ];
 
   const handleNext = () => {
     if (selectedAnswer !== null) {
-      onNext(selectedAnswer);
+      onNext({
+        question: questionText,
+        response: selectedAnswer.toString(),
+      });
     }
   };
 
@@ -66,19 +71,16 @@ export default function WeeklyReviewQuestion1Screen({
 
         {/* Question Text */}
         <Text style={styles.questionText}>
-          To what extent does the current scale reflect the full range of how you express yourself?
+          {questionText}
         </Text>
 
         {/* Answer Options */}
         <View style={styles.optionsContainer}>
-          {options.map((option) => (
-            <QuestionOption
-              key={option.id}
-              text={option.text}
-              selected={selectedAnswer === option.id}
-              onPress={() => setSelectedAnswer(option.id)}
-            />
-          ))}
+          <SingleSelectOptions
+            options={options}
+            selectedValue={selectedAnswer}
+            onSelect={setSelectedAnswer}
+          />
         </View>
       </ScrollView>
 

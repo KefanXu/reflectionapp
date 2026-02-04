@@ -225,6 +225,16 @@ export const updateJournalEntry = async (journalId, journalData) => {
 
   const startTime = Date.now();
 
+  console.log('=== UPDATE JOURNAL REQUEST ===');
+  console.log('Endpoint:', `${API_BASE_URL}/journal/update/${journalId}`);
+  console.log('Method: PATCH');
+  console.log('Request body:', JSON.stringify(journalData, null, 2));
+  console.log('Headers:', {
+    'Content-Type': 'application/json',
+    'auth-token': token ? `${token.substring(0, 20)}...` : 'none'
+  });
+  console.log('=============================');
+
   try {
     const result = await apiRequest(`/journal/update/${journalId}`, {
       method: 'PATCH',
@@ -239,7 +249,7 @@ export const updateJournalEntry = async (journalId, journalData) => {
   } catch (error) {
     const endTime = Date.now();
     console.error('updateJournalEntry failed in', endTime - startTime, 'ms');
-    console.error('updateJournalEntry error:', error);
+    console.error('updateJournalEntry error:', JSON.stringify(error, null, 2));
     throw error;
   }
 };
@@ -253,6 +263,38 @@ export const deleteJournalEntry = async (journalId) => {
   return await apiRequest(`/journal/${journalId}`, {
     method: 'DELETE',
   });
+};
+
+/**
+ * Fetches all journal records
+ * @returns {Promise<Array>} - Array of all journal records
+ */
+export const fetchAllJournalRecords = async () => {
+  const data = await apiRequest('/journal/records', {
+    method: 'GET',
+  });
+  return Array.isArray(data) ? data : [];
+};
+
+/**
+ * Fetches journal records for a specific scale
+ * @param {string} scaleId - The scale ID (MongoDB ObjectId)
+ * @returns {Promise<Array>} - Array of journal records for that scale
+ */
+export const fetchJournalRecordsByScale = async (scaleId) => {
+  try {
+    const data = await apiRequest(`/journal/scale/${scaleId}`, {
+      method: 'GET',
+    });
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    // Return empty array if no records found (404) or other errors
+    if (error.status === 404) {
+      console.log('No journal records found for scale', scaleId);
+      return [];
+    }
+    throw error;
+  }
 };
 
 /**
@@ -379,6 +421,40 @@ export const updateActiveScale = async (scaleId) => {
 };
 
 /**
+ * Changes user password
+ * @param {object} passwordData - The password change data
+ * @param {string} passwordData.currentPassword - Current password
+ * @param {string} passwordData.newPassword - New password
+ * @returns {Promise<object>} - Success response
+ */
+export const changePassword = async (passwordData) => {
+  console.log('changePassword called');
+
+  const result = await apiRequest('/auth/change-password', {
+    method: 'PATCH',
+    body: JSON.stringify(passwordData),
+  });
+
+  console.log('changePassword response:', result);
+  return result;
+};
+
+/**
+ * Fetches user preferences
+ * @returns {Promise<object>} - User preferences including journalFrequency, reminderTime, customFrequency, onboardingCompleted
+ */
+export const fetchPreferences = async () => {
+  console.log('fetchPreferences called');
+
+  const data = await apiRequest('/auth/preferences', {
+    method: 'GET',
+  });
+
+  console.log('fetchPreferences response:', data);
+  return data;
+};
+
+/**
  * Updates user preferences
  * @param {object} preferences - The preferences to update
  * @param {string} preferences.journalFrequency - Journal frequency: 'daily', 'weekly', or 'custom'
@@ -398,6 +474,167 @@ export const updatePreferences = async (preferences) => {
     method: 'PATCH',
     body: JSON.stringify(preferences),
   });
+};
+
+/**
+ * Fetches user phase
+ * @returns {Promise<object>} - User phase data
+ */
+export const fetchPhase = async () => {
+  console.log('fetchPhase called');
+
+  try {
+    const data = await apiRequest('/auth/phase', {
+      method: 'GET',
+    });
+
+    console.log('fetchPhase response:', data);
+    return data;
+  } catch (error) {
+    console.warn('fetchPhase failed (endpoint may not exist):', error.status);
+    // Return default phase 1 if endpoint doesn't exist
+    return { phase: 1 };
+  }
+};
+
+/**
+ * Updates user phase (admin only)
+ * @param {number} phase - The phase number (1 or 2)
+ * @returns {Promise<object>} - The updated user data
+ */
+export const updatePhase = async (phase) => {
+  console.log('updatePhase called with:', phase);
+
+  try {
+    return await apiRequest('/auth/phase', {
+      method: 'PATCH',
+      body: JSON.stringify({ phase }),
+    });
+  } catch (error) {
+    console.warn('updatePhase failed (endpoint may not exist):', error.status);
+    // Return success response with the requested phase if endpoint doesn't exist
+    return { phase };
+  }
+};
+
+/**
+ * Creates a new scale review
+ * @param {object} reviewData - The scale review data
+ * @param {string} reviewData.reportingScaleId - The scale ID being reviewed
+ * @param {Array<object>} reviewData.questions - Array of question/response pairs
+ * @param {string} reviewData.questions[].question - The question text
+ * @param {string} reviewData.questions[].response - The response value
+ * @returns {Promise<object>} - The created scale review record
+ */
+export const createScaleReview = async (reviewData) => {
+  console.log('createScaleReview called with:', JSON.stringify(reviewData, null, 2));
+  const startTime = Date.now();
+
+  const result = await apiRequest('/scale-review/new', {
+    method: 'POST',
+    body: JSON.stringify(reviewData),
+  });
+
+  const endTime = Date.now();
+  console.log('createScaleReview completed in', endTime - startTime, 'ms');
+  console.log('createScaleReview response:', JSON.stringify(result, null, 2));
+
+  return result;
+};
+
+/**
+ * Updates an existing scale review
+ * @param {string} reviewId - The ID of the scale review to update
+ * @param {object} reviewData - The updated review data (reportingScaleId, questions array)
+ * @returns {Promise<object>} - The updated scale review
+ */
+export const updateScaleReview = async (reviewId, reviewData) => {
+  console.log('updateScaleReview called with:', reviewId, JSON.stringify(reviewData, null, 2));
+  const startTime = Date.now();
+
+  const result = await apiRequest(`/scale-review/update/${reviewId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(reviewData),
+  });
+
+  const endTime = Date.now();
+  console.log('updateScaleReview completed in', endTime - startTime, 'ms');
+  console.log('updateScaleReview response:', JSON.stringify(result, null, 2));
+
+  return result;
+};
+
+/**
+ * Fetches all scale reviews for a specific scale
+ * @param {string} scaleId - The ID of the scale
+ * @returns {Promise<Array>} - Array of scale review records for this scale
+ */
+export const fetchScaleReviewsByScale = async (scaleId) => {
+  console.log('fetchScaleReviewsByScale called with:', scaleId);
+  const startTime = Date.now();
+
+  const result = await apiRequest(`/scale-review/scale/${scaleId}`, {
+    method: 'GET',
+  });
+
+  const endTime = Date.now();
+  console.log('fetchScaleReviewsByScale completed in', endTime - startTime, 'ms');
+  console.log('fetchScaleReviewsByScale response:', Array.isArray(result) ? `${result.length} reviews` : result);
+
+  return result;
+};
+
+/**
+ * Fetches a single journal entry by ID
+ * @param {string} journalId - The ID of the journal entry
+ * @returns {Promise<object>} - The journal entry with all details
+ */
+export const fetchJournalById = async (journalId) => {
+  console.log('fetchJournalById called with:', journalId);
+  const startTime = Date.now();
+
+  const result = await apiRequest(`/journal/${journalId}`, {
+    method: 'GET',
+  });
+
+  const endTime = Date.now();
+  console.log('fetchJournalById completed in', endTime - startTime, 'ms');
+  console.log('fetchJournalById response:', result);
+
+  return result;
+};
+
+/**
+ * Validates the current JWT token
+ * @returns {Promise<object>} - User data if token is valid
+ * @throws {Error} - If token is invalid or expired
+ */
+export const validateToken = async () => {
+  try {
+    const token = await AsyncStorage.getItem('jwt_token');
+
+    if (!token) {
+      throw new Error('No token found');
+    }
+
+    // Make a simple authenticated request to verify token
+    const response = await fetch(`${API_BASE_URL}/auth/validate`, {
+      method: 'GET',
+      headers: {
+        'auth-token': token.trim(),
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error('Token validation failed');
+    }
+
+    const userData = await response.json();
+    return userData;
+  } catch (error) {
+    console.error('Token validation error:', error);
+    throw error;
+  }
 };
 
 /**
@@ -428,10 +665,11 @@ export const createJournalWithMedia = async (journalData) => {
       formData.append('description', journalData.description.substring(0, 1000));
     }
 
-    // Add optional tags as JSON string
+    // Add optional tags - append each tag individually for proper array handling
     if (journalData.tags && journalData.tags.length > 0) {
-      const tagArray = journalData.tags.map(tag => tag.substring(0, 100));
-      formData.append('tags', JSON.stringify(tagArray));
+      journalData.tags.forEach(tag => {
+        formData.append('tags[]', tag.substring(0, 100));
+      });
     }
 
     // Collect and append media files
@@ -597,6 +835,159 @@ export const createJournalWithMedia = async (journalData) => {
     return data;
   } catch (error) {
     console.error('Error creating journal with media:', error);
+    throw error;
+  }
+};
+
+/**
+ * Updates an existing journal entry with media support using multipart/form-data
+ * @param {string} journalId - The journal entry ID to update
+ * @param {object} journalData - The journal entry data
+ * @returns {Promise<object>} - The updated journal record
+ */
+export const updateJournalWithMedia = async (journalId, journalData) => {
+  try {
+    const token = await AsyncStorage.getItem('jwt_token');
+
+    // Create FormData object
+    const formData = new FormData();
+
+    // Add required fields
+    formData.append('reportingScaleId', journalData.reportingScaleId);
+    formData.append('reportedValue', journalData.reportedValue.toString());
+    formData.append('journalDate', journalData.journalDate || new Date().toISOString());
+
+    // Add optional description
+    if (journalData.description) {
+      formData.append('description', journalData.description.substring(0, 1000));
+    }
+
+    // Add optional tags - append each tag individually for proper array handling
+    if (journalData.tags && journalData.tags.length > 0) {
+      journalData.tags.forEach(tag => {
+        formData.append('tags[]', tag.substring(0, 100));
+      });
+    }
+
+    // Collect and append media files
+    const mediaFiles = [];
+
+    // Add media from media selection
+    if (journalData.media) {
+      if (Array.isArray(journalData.media)) {
+        mediaFiles.push(...journalData.media);
+      } else {
+        mediaFiles.push(journalData.media);
+      }
+    }
+
+    // Add drawing as media if it exists
+    if (journalData.drawing?.uploadedImage) {
+      mediaFiles.push(journalData.drawing.uploadedImage);
+    }
+
+    // Append each media file to FormData (up to 10 files)
+    for (let i = 0; i < Math.min(mediaFiles.length, 10); i++) {
+      const media = mediaFiles[i];
+      const uri = media.uri;
+
+      // Get file extension from URI
+      const uriParts = uri.split('.');
+      const fileExtension = uriParts[uriParts.length - 1];
+
+      // Determine mime type
+      let mimeType = 'image/jpeg';
+      if (media.type) {
+        mimeType = media.type;
+      } else if (fileExtension) {
+        const ext = fileExtension.toLowerCase();
+        if (ext === 'png') mimeType = 'image/png';
+        else if (ext === 'jpg' || ext === 'jpeg') mimeType = 'image/jpeg';
+        else if (ext === 'gif') mimeType = 'image/gif';
+        else if (ext === 'mp4') mimeType = 'video/mp4';
+        else if (ext === 'mov') mimeType = 'video/quicktime';
+      }
+
+      // Create file object for React Native
+      const file = {
+        uri: uri,
+        type: mimeType,
+        name: `media_${i}.${fileExtension || 'jpg'}`,
+      };
+
+      formData.append('media', file);
+    }
+
+    console.log('Updating journal with FormData, ID:', journalId);
+
+    // Prepare headers
+    const headers = {
+      'Content-Type': 'multipart/form-data',
+    };
+
+    // Add auth-token header if token exists
+    if (token) {
+      headers['auth-token'] = token.trim();
+    }
+
+    // Make the API request - use PATCH method for update
+    const response = await fetch(`${API_BASE_URL}/journal/update/${journalId}`, {
+      method: 'PATCH',
+      headers,
+      body: formData,
+    });
+
+    console.log('API Response:', {
+      status: response.status,
+      statusText: response.statusText
+    });
+
+    // Parse response
+    const responseText = await response.text();
+    let data;
+
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      data = responseText;
+    }
+
+    // Handle errors same way as create
+    if (response.status === 498 || response.status === 401) {
+      console.warn('Invalid token, logging out user');
+      await AsyncStorage.removeItem('jwt_token');
+      await AsyncStorage.removeItem('user_data');
+
+      if (logoutCallback && !isLoggingOut) {
+        isLoggingOut = true;
+        setTimeout(() => {
+          logoutCallback();
+          setTimeout(() => {
+            isLoggingOut = false;
+          }, 1000);
+        }, 100);
+      }
+
+      throw {
+        status: response.status,
+        message: 'Invalid user token. Please login again.',
+        isUnauthorized: true,
+        data,
+      };
+    }
+
+    if (!response.ok) {
+      console.error('Error updating journal with media:', { status: response.status, data });
+      throw {
+        status: response.status,
+        message: `Request failed (${response.status})`,
+        data,
+      };
+    }
+
+    return data;
+  } catch (error) {
+    console.error('Error updating journal with media:', error);
     throw error;
   }
 };

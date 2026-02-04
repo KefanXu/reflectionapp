@@ -1,7 +1,8 @@
 import React, { useState, useEffect, createContext, useContext } from 'react';
 import { Alert } from 'react-native';
 import { useAuth } from './AuthContext';
-import { updatePreferences as updatePreferencesAPI } from './utils/api';
+import { updatePreferences as updatePreferencesAPI, fetchPreferences, fetchPhase } from './utils/api';
+import { scheduleJournalReminders } from './utils/notificationService';
 import OnboardingScreen2 from './OnboardingScreen2';
 import OnboardingScreen2_5 from './OnboardingScreen2_5';
 import OnboardingScreen3 from './OnboardingScreen3';
@@ -115,9 +116,35 @@ function PreferencesEditFlowContent({ onClose, preferencesRef }) {
       }
 
       await updatePreferencesAPI(preferencesPayload);
+      console.log('[PreferencesEdit] Preferences updated');
 
-      // Update local user state with the latest preferences
-      updateUser({ preferences: currentPreferences });
+      // Fetch fresh data from backend
+      const [preferencesResponse, phaseResponse] = await Promise.all([
+        fetchPreferences(),
+        fetchPhase()
+      ]);
+
+      const prefs = preferencesResponse?.preferences || {};
+      const userPhase = phaseResponse?.phase || 1;
+
+      // Update user with fresh data
+      updateUser({
+        onboardingComplete: prefs.onboardingCompleted || false,
+        phase: userPhase,
+        preferences: prefs,
+      });
+
+      console.log('[PreferencesEdit] User data refreshed');
+
+      // Reschedule notifications with updated preferences
+      try {
+        console.log('[PreferencesEdit] Rescheduling notifications with updated preferences');
+        await scheduleJournalReminders(prefs);
+        console.log('[PreferencesEdit] Notifications rescheduled successfully');
+      } catch (notificationError) {
+        console.error('[PreferencesEdit] Error rescheduling notifications:', notificationError);
+        // Don't block the success message if notifications fail
+      }
 
       Alert.alert('Success', 'Preferences updated successfully', [
         { text: 'OK', onPress: onClose }

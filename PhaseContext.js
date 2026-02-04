@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { updatePhase as updatePhaseAPI, fetchPhase as fetchPhaseAPI } from './utils/api';
 
 const PhaseContext = createContext();
 
@@ -27,10 +28,24 @@ export function PhaseProvider({ children }) {
 
   const setPhase2Enabled = async (enabled) => {
     try {
-      await AsyncStorage.setItem('isPhase2Enabled', JSON.stringify(enabled));
-      setIsPhase2Enabled(enabled);
+      const phase = enabled ? 2 : 1;
+      console.log('[PhaseContext] Updating phase to:', phase);
+
+      // Update backend
+      await updatePhaseAPI(phase);
+
+      // Fetch fresh phase to confirm
+      const phaseResponse = await fetchPhaseAPI();
+      const confirmedPhase = phaseResponse?.phase || phase;
+      const isPhase2 = confirmedPhase === 2;
+
+      // Update local state
+      await AsyncStorage.setItem('isPhase2Enabled', JSON.stringify(isPhase2));
+      setIsPhase2Enabled(isPhase2);
+
+      console.log('[PhaseContext] Phase updated to:', confirmedPhase);
     } catch (error) {
-      console.error('Error saving phase preference:', error);
+      console.error('[PhaseContext] Error updating phase:', error);
       throw error;
     }
   };

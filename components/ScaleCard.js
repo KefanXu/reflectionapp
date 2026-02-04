@@ -1,7 +1,9 @@
 import React from 'react';
 import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import ScaleVisualizer from './ScaleVisualizer';
+import colors from '../constants/colors';
 
 function CheckIcon() {
   return (
@@ -23,7 +25,7 @@ function EmptyCircle() {
   return <View style={styles.emptyCircle} />;
 }
 
-export default function ScaleCard({ min, max, steps, isActive, selected, onPress }) {
+export default function ScaleCard({ min, max, steps, isActive, selected, onPress, onMenuPress }) {
   return (
     <TouchableOpacity
       style={[
@@ -38,7 +40,18 @@ export default function ScaleCard({ min, max, steps, isActive, selected, onPress
           <Text style={styles.infoText}>MAX: {max}</Text>
           <Text style={styles.infoText}>STEPS: {steps}</Text>
         </View>
-        {selected ? <CheckIcon /> : <EmptyCircle />}
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            style={styles.menuButton}
+            onPress={(e) => {
+              e.stopPropagation();
+              onMenuPress && onMenuPress();
+            }}
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={colors.textPrimary} />
+          </TouchableOpacity>
+          {selected ? <CheckIcon /> : <EmptyCircle />}
+        </View>
       </View>
 
       <View style={styles.visualizerContainer}>
@@ -77,6 +90,14 @@ const styles = StyleSheet.create({
   scaleInfo: {
     flexDirection: 'row',
     gap: 16,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  menuButton: {
+    padding: 4,
   },
   infoText: {
     fontSize: 12,

@@ -3,11 +3,11 @@ import { StyleSheet, View, TouchableOpacity } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 const CheckIcon = ({ color = '#111827' }) => (
-  <Svg width="16" height="16" viewBox="0 0 22 22" fill="none">
+  <Svg width="14" height="14" viewBox="0 0 22 22" fill="none">
     <Path
       d="M18.3333 5.5L8.24996 15.5833L3.66663 11"
       stroke={color}
-      strokeWidth="2"
+      strokeWidth="3"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
@@ -17,26 +17,21 @@ const CheckIcon = ({ color = '#111827' }) => (
 export default function CalendarDay({
   isCompleted,
   isReflectionDay,
+  isReviewDay,
+  isReviewCompleted,
+  isCurrentMonth,
   isToday,
   isFuture,
   isPast,
   onPress
 }) {
   const getCircleStyle = () => {
-    // Completed day: Green with checkmark (check this BEFORE reflection day)
-    if (isCompleted && !isReflectionDay) {
+    // Completed day: Green with checkmark
+    if (isCompleted) {
       if (isToday) {
         return [styles.dayCircle, styles.completedDay, styles.todayHighlight];
       }
       return [styles.dayCircle, styles.completedDay];
-    }
-
-    // Reflection day (Saturday) - always red, with or without checkmark
-    if (isReflectionDay) {
-      if (isToday) {
-        return [styles.dayCircle, styles.reflectionDay, styles.todayHighlight];
-      }
-      return [styles.dayCircle, styles.reflectionDay];
     }
 
     // Future days: White with grey stroke
@@ -56,6 +51,11 @@ export default function CalendarDay({
     return [styles.dayCircle, styles.upcomingDay];
   };
 
+  const getContainerOpacity = () => {
+    // Dim overflow days (not in current month)
+    return isCurrentMonth ? 1 : 0.3;
+  };
+
   const getContainerStyle = () => {
     return styles.dayContainer;
   };
@@ -64,15 +64,30 @@ export default function CalendarDay({
     return '#111827'; // Dark checkmark for all completed days (both journal and reflection)
   };
 
+  const getReviewIndicatorColor = () => {
+    if (isReviewCompleted) {
+      return '#10B981'; // Dark green for completed reviews (colors.success)
+    }
+    // Red for incomplete reviews (past or today review days that weren't completed)
+    if (!isReviewCompleted && (isPast || isToday)) {
+      return '#EF4444'; // Red for incomplete (colors.error)
+    }
+    // Blue for future review days
+    return '#8B9FFF';
+  };
+
   return (
-    <View style={getContainerStyle()}>
+    <View style={[getContainerStyle(), { opacity: getContainerOpacity() }]}>
       <TouchableOpacity
         style={getCircleStyle()}
         onPress={onPress}
         disabled={!onPress}
       >
-        {(isCompleted || (isReflectionDay && isCompleted)) && <CheckIcon color={getCheckColor()} />}
+        {isCompleted && <CheckIcon color={getCheckColor()} />}
       </TouchableOpacity>
+      {isReviewDay && (
+        <View style={[styles.reviewIndicator, { backgroundColor: getReviewIndicatorColor() }]} />
+      )}
     </View>
   );
 }
@@ -83,6 +98,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8,
+    position: 'relative',
   },
   todayContainer: {
     width: '14.28%',
@@ -114,5 +130,14 @@ const styles = StyleSheet.create({
   todayHighlight: {
     borderWidth: 3,
     borderColor: '#5B7FE8', // Blue circular ring around today
+  },
+  reviewIndicator: {
+    position: 'absolute',
+    bottom: 6,
+    alignSelf: 'center',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    // backgroundColor is set dynamically based on review completion status
   },
 });

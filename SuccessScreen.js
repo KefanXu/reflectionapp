@@ -14,7 +14,36 @@ import Logo from './components/Logo';
 import Button from './components/Button';
 import colors from './constants/colors';
 
-export default function SuccessScreen({ onBackToDashboard, onEditResponse }) {
+export default function SuccessScreen({ onBackToDashboard, onEditResponse, isEdit = false, journalDate = null }) {
+  // Determine the success message based on context
+  const getSuccessMessage = () => {
+    // If we have a journal date, check if it's today
+    if (journalDate) {
+      const selectedDate = new Date(journalDate);
+      selectedDate.setHours(0, 0, 0, 0);
+
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const isToday = selectedDate.getTime() === today.getTime();
+
+      if (isEdit) {
+        return isToday
+          ? "You've updated today's journal entry."
+          : "You've updated your journal entry.";
+      } else {
+        return isToday
+          ? "You've completed your reflection today."
+          : "You've added a journal entry.";
+      }
+    }
+
+    // Fallback messages
+    return isEdit
+      ? "You've updated your journal entry."
+      : "You've completed your reflection today.";
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
@@ -38,10 +67,10 @@ export default function SuccessScreen({ onBackToDashboard, onEditResponse }) {
         <View style={styles.successIcon}>
           <Ionicons name="checkmark" size={48} color="#059669" />
         </View>
-        
+
         {/* Success Message */}
         <Text style={styles.successMessage}>
-          You've completed your reflection today.
+          {getSuccessMessage()}
         </Text>
       </View>
 

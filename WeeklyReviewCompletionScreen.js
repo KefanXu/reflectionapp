@@ -11,7 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
 import Logo from './components/Logo';
-import QuestionOption from './components/QuestionOption';
+import Button from './components/Button';
 import colors from './constants/colors';
 
 function CheckIcon() {
@@ -59,8 +59,9 @@ export default function WeeklyReviewCompletionScreen({ onYes, onNo, onClose }) {
 
         {/* Options */}
         <View style={styles.optionsContainer}>
-          <QuestionOption text="Yes" selected={false} onPress={onYes} />
-          <QuestionOption text="No" selected={false} onPress={onNo} />
+          <Button variant="secondary" title="Yes" onPress={onYes} />
+          <View style={styles.buttonSpacing} />
+          <Button variant="secondary" title="No" onPress={onNo} />
         </View>
       </View>
     </SafeAreaView>
@@ -124,5 +125,8 @@ const styles = StyleSheet.create({
   optionsContainer: {
     width: '100%',
     maxWidth: 400,
+  },
+  buttonSpacing: {
+    height: 12,
   },
 });

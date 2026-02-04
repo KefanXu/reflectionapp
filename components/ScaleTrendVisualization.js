@@ -2,30 +2,53 @@ import React from 'react';
 import { StyleSheet, View, ScrollView, Text } from 'react-native';
 import { colors } from '../constants/colors';
 
-// Dummy data: list of scale reports from most recent to oldest
-// TODO: Remove dummy data once API integration is complete
-const dummyData = [
-  { id: 1, min: 1, max: 10, reportedValue: 8, date: '2025-11-25' },
-  { id: 2, min: 1, max: 10, reportedValue: 6, date: '2025-11-24' },
-  { id: 3, min: 1, max: 7, reportedValue: 5, date: '2025-11-23' },
-  { id: 4, min: 2, max: 10, reportedValue: 7, date: '2025-11-22' },
-  { id: 5, min: 1, max: 10, reportedValue: 9, date: '2025-11-21' },
-  { id: 6, min: 1, max: 5, reportedValue: 3, date: '2025-11-20' },
-  { id: 7, min: 3, max: 10, reportedValue: 7, date: '2025-11-19' },
-  { id: 8, min: 1, max: 10, reportedValue: 6, date: '2025-11-18' },
-  { id: 9, min: 1, max: 8, reportedValue: 6, date: '2025-11-17' },
-  { id: 10, min: 2, max: 10, reportedValue: 5, date: '2025-11-16' },
-];
-
 const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
-  // Use dummy data for now - will be replaced with API data
-  const sourceData = data || dummyData;
+  // Transform API data to visualization format
+  const transformData = (records) => {
+    if (!records || !Array.isArray(records) || records.length === 0) {
+      console.log('[ScaleTrend] No records provided');
+      return [];
+    }
+
+    console.log('[ScaleTrend] Processing', records.length, 'records');
+
+    const transformed = records
+      .map(record => {
+        // Get scale information - handle both populated and non-populated cases
+        let min, max;
+        if (record.reportingScaleId && typeof record.reportingScaleId === 'object') {
+          min = record.reportingScaleId.min;
+          max = record.reportingScaleId.max;
+        } else {
+          // If scale is not populated, we can't display it
+          console.log('[ScaleTrend] Record missing populated scale:', record._id);
+          return null;
+        }
+
+        return {
+          id: record._id,
+          min,
+          max,
+          reportedValue: record.reportedValue,
+          date: record.journalDate,
+        };
+      })
+      .filter(item => item !== null) // Remove items without scale data
+      .sort((a, b) => new Date(b.date) - new Date(a.date)); // Sort by date, most recent first
+
+    console.log('[ScaleTrend] Transformed to', transformed.length, 'displayable items');
+    return transformed;
+  };
+
+  const sourceData = transformData(data);
   // Take only the last maxItems entries (most recent) and reverse to show oldest to newest (left to right)
   const displayData = sourceData.slice(0, maxItems).reverse();
+  console.log('[ScaleTrend] Displaying', displayData.length, 'items');
 
   // Constants for visualization
   const ITEM_SPACING = 12; // Horizontal spacing between items
   const MAX_LINE_HEIGHT = 80; // Maximum height for the largest range
+  const MIN_LINE_HEIGHT = 24; // Minimum height for the smallest range
   const DOT_SIZE = 12;
   const LINE_WIDTH = 3;
   const LABEL_HEIGHT = 24; // Space reserved for date label
@@ -36,20 +59,38 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
   // Calculate the line height based on the scale range
   const calculateLineHeight = (min, max) => {
     const range = max - min;
-    return (range / maxRange) * MAX_LINE_HEIGHT;
+    const calculatedHeight = (range / maxRange) * MAX_LINE_HEIGHT;
+    // Ensure line height is at least MIN_LINE_HEIGHT
+    return Math.max(MIN_LINE_HEIGHT, calculatedHeight);
   };
 
   // Calculate the position of the dot on the vertical line
   const calculateDotPosition = (min, max, reportedValue, lineHeight) => {
     const range = max - min;
-    const valueFromMin = reportedValue - min;
+    // Clamp the reported value to be within the scale range
+    const clampedValue = Math.max(min, Math.min(max, reportedValue));
+    const valueFromMin = clampedValue - min;
     // Position from top (inverted because higher values should be at the top)
-    return lineHeight - (valueFromMin / range) * lineHeight;
+    // This returns the position of the CENTER of the dot
+    const position = lineHeight - (valueFromMin / range) * lineHeight;
+
+    // Clamp the position so the dot doesn't overflow the line
+    // The dot extends DOT_SIZE/2 above and below its center position
+    const halfDot = DOT_SIZE / 2;
+    const minPosition = halfDot; // Top boundary
+    const maxPosition = lineHeight - halfDot; // Bottom boundary
+
+    return Math.max(minPosition, Math.min(maxPosition, position));
   };
 
   const renderScaleItem = (item, index) => {
     const lineHeight = calculateLineHeight(item.min, item.max);
-    const dotPosition = calculateDotPosition(item.min, item.max, item.reportedValue, lineHeight);
+    const dotPositionOnLine = calculateDotPosition(item.min, item.max, item.reportedValue, lineHeight);
+
+    // The line is centered in the container, so we need to offset the dot position
+    // by the gap between the container top and where the line actually starts
+    const lineOffsetFromTop = (MAX_LINE_HEIGHT - lineHeight) / 2;
+    const dotCenterPosition = lineOffsetFromTop + dotPositionOnLine;
 
     return (
       <View key={item.id} style={[styles.itemContainer, { marginLeft: index === 0 ? 5 : ITEM_SPACING, minWidth: 30 }]}>
@@ -64,7 +105,7 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
               {
                 width: DOT_SIZE,
                 height: DOT_SIZE,
-                top: dotPosition - DOT_SIZE / 2
+                top: dotCenterPosition - DOT_SIZE / 2
               }
             ]}
           />
