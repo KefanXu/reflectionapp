@@ -143,7 +143,7 @@ export default function ParticipantListScreen({ onSelectParticipant }) {
         {/* Title */}
         <View style={styles.titleContainer}>
           <Text style={styles.title}>Participants</Text>
-          <Text style={styles.subtitle}>Select a participant to view their data</Text>
+          <Text style={styles.subtitle}>Select a participant to view their responses</Text>
         </View>
 
         {/* Participants List */}
