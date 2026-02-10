@@ -369,7 +369,17 @@ export default function DashboardScreen() {
 
   const todoTasks = getTodoTasks();
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const handleSubmitMoodJournal = async (data) => {
+    // Prevent double submission
+    if (isSubmitting) {
+      console.log('[Journal] Already submitting, ignoring duplicate call');
+      return;
+    }
+
+    setIsSubmitting(true);
+
     // Extract all the details from each step
     const {
       moodValue,
@@ -457,6 +467,8 @@ export default function DashboardScreen() {
       // Show user-friendly error message
       const errorMessage = error.message || 'Failed to save journal entry. Please try again.';
       alert(errorMessage);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -481,11 +493,13 @@ export default function DashboardScreen() {
   };
 
   const handleMoodJournalNext = (value) => {
+    console.log('[Dashboard] handleMoodJournalNext - isPhase2Enabled:', isPhase2Enabled, 'user.phase:', user?.phase);
     setMoodValue(value);
     setShowMoodJournal(false);
 
     // Phase 1: Skip mood details and submit directly
     if (!isPhase2Enabled) {
+      console.log('[Dashboard] Phase 1 detected - submitting directly without details screen');
       // Create minimal mood data for Phase 1
       const phase1Data = {
         moodValue: value,
@@ -497,6 +511,7 @@ export default function DashboardScreen() {
       };
       handleSubmitMoodJournal(phase1Data);
     } else {
+      console.log('[Dashboard] Phase 2 detected - showing details screen');
       // Phase 2: Show mood details screen
       setShowMoodDetails(true);
     }

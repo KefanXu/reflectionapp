@@ -7,6 +7,7 @@ import { PhaseProvider } from './PhaseContext';
 import { setLogoutCallback } from './utils/api';
 import LoginScreen from './LoginScreen';
 import DashboardScreen from './DashboardScreen';
+import ResearcherDashboard from './ResearcherDashboard';
 import OnboardingFlow from './OnboardingFlow';
 
 function AppContent() {
@@ -38,6 +39,7 @@ function AppContent() {
     console.log('[App] Render decision:', {
       isLoading,
       isAuthenticated,
+      userType: user?.userType,
       userOnboardingComplete: user?.onboardingComplete,
       contextOnboardingComplete: onboardingComplete,
       userId: user?.id,
@@ -52,6 +54,13 @@ function AppContent() {
   if (!isAuthenticated) {
     console.log('[App] Showing LoginScreen');
     return <LoginScreen />;
+  }
+
+  // Check if user is researcher or admin
+  console.log('[App] Checking userType:', user?.userType, 'isResearcher:', user?.userType === 'RESEARCHER', 'isAdmin:', user?.userType === 'ADMIN');
+  if (isAuthenticated && user && (user.userType === 'RESEARCHER' || user.userType === 'ADMIN')) {
+    console.log('[App] Showing ResearcherDashboard for', user.userType);
+    return <ResearcherDashboard />;
   }
 
   // Check if user has completed onboarding

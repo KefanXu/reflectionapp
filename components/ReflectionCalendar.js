@@ -28,6 +28,7 @@ export default function ReflectionCalendar({
   onMonthChange, // Callback when month changes: (year, month) => void
   onJournalAction, // Callback when user wants to journal: (date, isEdit) => void
   onScaleReviewAction, // Callback when user wants to do scale review: (date, reviewData) => void
+  readOnly = false, // Read-only mode for researcher/admin view
 }) {
   const { isPhase2Enabled } = usePhase();
   const [monthOffset, setMonthOffset] = useState(0); // 0 = current month, -1 = prev month, +1 = next month
@@ -505,45 +506,51 @@ export default function ReflectionCalendar({
                             <Text style={styles.entryValue}>{entry.reportedValue}</Text>
                           </View>
                         </View>
-                        <TouchableOpacity
-                          style={styles.entryEditButton}
-                          onPress={() => {
-                            handleCloseTooltip();
-                            if (onJournalAction) {
-                              onJournalAction(selectedDate, true, entry);
-                            }
-                          }}
-                        >
-                          <Feather name="edit-2" size={18} color={colors.primary} />
-                        </TouchableOpacity>
+                        {!readOnly && (
+                          <TouchableOpacity
+                            style={styles.entryEditButton}
+                            onPress={() => {
+                              handleCloseTooltip();
+                              if (onJournalAction) {
+                                onJournalAction(selectedDate, true, entry);
+                              }
+                            }}
+                          >
+                            <Feather name="edit-2" size={18} color={colors.primary} />
+                          </TouchableOpacity>
+                        )}
                       </View>
                     ))}
-                    <Button
-                      variant="primary"
-                      title="Add another journal entry"
-                      onPress={() => {
-                        handleCloseTooltip();
-                        if (onJournalAction) {
-                          onJournalAction(selectedDate, false);
-                        }
-                      }}
-                      style={styles.drawerButton}
-                    />
+                    {!readOnly && (
+                      <Button
+                        variant="primary"
+                        title="Add another journal entry"
+                        onPress={() => {
+                          handleCloseTooltip();
+                          if (onJournalAction) {
+                            onJournalAction(selectedDate, false);
+                          }
+                        }}
+                        style={styles.drawerButton}
+                      />
+                    )}
                   </>
                 ) : (
                   <>
                     <Text style={styles.emptyText}>No journal entries for this day</Text>
-                    <Button
-                      variant="primary"
-                      title="Add journal entry"
-                      onPress={() => {
-                        handleCloseTooltip();
-                        if (onJournalAction) {
-                          onJournalAction(selectedDate, false);
-                        }
-                      }}
-                      style={styles.drawerButton}
-                    />
+                    {!readOnly && (
+                      <Button
+                        variant="primary"
+                        title="Add journal entry"
+                        onPress={() => {
+                          handleCloseTooltip();
+                          if (onJournalAction) {
+                            onJournalAction(selectedDate, false);
+                          }
+                        }}
+                        style={styles.drawerButton}
+                      />
+                    )}
                   </>
                 )}
               </View>
@@ -568,17 +575,19 @@ export default function ReflectionCalendar({
                         </View>
                         <Text style={styles.reviewCompletedText}>Review completed</Text>
                       </View>
-                      <TouchableOpacity
-                        style={styles.reviewEditButton}
-                        onPress={() => {
-                          handleCloseTooltip();
-                          if (onScaleReviewAction) {
-                            onScaleReviewAction(selectedDate, reviewForDate);
-                          }
-                        }}
-                      >
-                        <Feather name="edit-2" size={18} color={colors.success} />
-                      </TouchableOpacity>
+                      {!readOnly && (
+                        <TouchableOpacity
+                          style={styles.reviewEditButton}
+                          onPress={() => {
+                            handleCloseTooltip();
+                            if (onScaleReviewAction) {
+                              onScaleReviewAction(selectedDate, reviewForDate);
+                            }
+                          }}
+                        >
+                          <Feather name="edit-2" size={18} color={colors.success} />
+                        </TouchableOpacity>
+                      )}
                     </View>
                   </View>
                 ) : null;

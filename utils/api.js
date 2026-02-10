@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Base API URL - update this to match your backend
 export const API_BASE_URL = 'http://192.168.2.15:8000/api';
+// export const API_BASE_URL = 'http://192.168.0.142:8000/api';
 // export const API_BASE_URL = 'http://192.168.29.194:8000/api';
 
 // Logout callback - will be set by the app
@@ -149,6 +150,17 @@ export const apiRequest = async (endpoint, options = {}) => {
       };
     }
 
+    // Handle rate limiting (429)
+    if (response.status === 429) {
+      console.warn('Rate limit exceeded:', data);
+      throw {
+        status: response.status,
+        message: typeof data === 'string' ? data : (data.message || 'Too many requests. Please wait and try again.'),
+        isRateLimited: true,
+        data,
+      };
+    }
+
     // Handle other errors
     if (!response.ok) {
       console.error('API Request Failed:', {
@@ -159,7 +171,7 @@ export const apiRequest = async (endpoint, options = {}) => {
       });
       throw {
         status: response.status,
-        message: data.message || data.error || `Request failed (${response.status})`,
+        message: typeof data === 'string' ? data : (data.message || data.error || `Request failed (${response.status})`),
         data,
       };
     }
@@ -602,6 +614,144 @@ export const fetchJournalById = async (journalId) => {
   console.log('fetchJournalById response:', result);
 
   return result;
+};
+
+// ========== RESEARCHER/ADMIN API FUNCTIONS ==========
+
+/**
+ * Fetches list of participant user IDs (researcher only)
+ * @returns {Promise<Array>} - Array of participant user IDs
+ */
+export const fetchParticipants = async () => {
+  console.log('[API] fetchParticipants called');
+
+  const data = await apiRequest('/researcher/participants', {
+    method: 'GET',
+  });
+
+  console.log('[API] fetchParticipants raw response:', data);
+  console.log('[API] fetchParticipants response type:', typeof data);
+  console.log('[API] fetchParticipants is array?:', Array.isArray(data));
+
+  // Handle different possible response formats
+  let participants = [];
+
+  if (Array.isArray(data)) {
+    participants = data;
+  } else if (data && Array.isArray(data.participants)) {
+    participants = data.participants;
+  } else if (data && Array.isArray(data.userIds)) {
+    participants = data.userIds;
+  } else if (data && typeof data === 'object') {
+    console.log('[API] Response is object with keys:', Object.keys(data));
+    // If it's an object, check if it has a data property
+    if (data.data && Array.isArray(data.data)) {
+      participants = data.data;
+    }
+  }
+
+  console.log('[API] fetchParticipants returning:', participants);
+  return participants;
+};
+
+/**
+ * Fetches a specific user's information (researcher only)
+ * @param {string} userId - The user ID
+ * @returns {Promise<object>} - User information
+ */
+export const fetchUserById = async (userId) => {
+  console.log('fetchUserById called with:', userId);
+
+  const data = await apiRequest(`/researcher/user/${userId}`, {
+    method: 'GET',
+  });
+
+  console.log('fetchUserById response:', data);
+  return data;
+};
+
+/**
+ * Fetches all journal entries for a specific user (researcher only)
+ * @param {string} userId - The user ID
+ * @returns {Promise<Array>} - Array of journal entries
+ */
+export const fetchUserJournals = async (userId) => {
+  console.log('fetchUserJournals called with:', userId);
+
+  const data = await apiRequest(`/researcher/user/${userId}/journals`, {
+    method: 'GET',
+  });
+
+  console.log('fetchUserJournals response:', data);
+  return Array.isArray(data) ? data : [];
+};
+
+/**
+ * Fetches journal entries for a specific user and month (researcher only)
+ * @param {string} userId - The user ID
+ * @param {number} year - The year (e.g., 2024)
+ * @param {number} month - The month (1-12)
+ * @returns {Promise<Array>} - Array of journal entries
+ */
+export const fetchUserJournalsByMonth = async (userId, year, month) => {
+  console.log('fetchUserJournalsByMonth called with:', userId, year, month);
+
+  const data = await apiRequest(`/researcher/user/${userId}/journals/month/${year}/${month}`, {
+    method: 'GET',
+  });
+
+  console.log('fetchUserJournalsByMonth response:', data);
+  return Array.isArray(data) ? data : [];
+};
+
+/**
+ * Fetches all scales for a specific user (researcher only)
+ * @param {string} userId - The user ID
+ * @returns {Promise<Array>} - Array of scales
+ */
+export const fetchUserScales = async (userId) => {
+  console.log('fetchUserScales called with:', userId);
+
+  const data = await apiRequest(`/researcher/user/${userId}/scales`, {
+    method: 'GET',
+  });
+
+  console.log('fetchUserScales response:', data);
+  return Array.isArray(data) ? data : [];
+};
+
+/**
+ * Fetches all scale reviews for a specific user (researcher only)
+ * @param {string} userId - The user ID
+ * @returns {Promise<Array>} - Array of scale reviews
+ */
+export const fetchUserScaleReviews = async (userId) => {
+  console.log('fetchUserScaleReviews called with:', userId);
+
+  const data = await apiRequest(`/researcher/user/${userId}/scale-reviews`, {
+    method: 'GET',
+  });
+
+  console.log('fetchUserScaleReviews response:', data);
+  return Array.isArray(data) ? data : [];
+};
+
+/**
+ * Fetches scale reviews for a specific user and month (researcher only)
+ * @param {string} userId - The user ID
+ * @param {number} year - The year (e.g., 2024)
+ * @param {number} month - The month (1-12)
+ * @returns {Promise<Array>} - Array of scale reviews
+ */
+export const fetchUserScaleReviewsByMonth = async (userId, year, month) => {
+  console.log('fetchUserScaleReviewsByMonth called with:', userId, year, month);
+
+  const data = await apiRequest(`/researcher/user/${userId}/scale-reviews/month/${year}/${month}`, {
+    method: 'GET',
+  });
+
+  console.log('fetchUserScaleReviewsByMonth response:', data);
+  return Array.isArray(data) ? data : [];
 };
 
 /**

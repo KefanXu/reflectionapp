@@ -7,22 +7,43 @@ const PhaseContext = createContext();
 export function PhaseProvider({ children }) {
   const [isPhase2Enabled, setIsPhase2Enabled] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [lastKnownValue, setLastKnownValue] = useState(null);
 
-  // Load phase preference from storage on mount
+  // Load phase preference from storage on mount and set up listener
   useEffect(() => {
     loadPhasePreference();
+
+    // Set up interval to check for changes (workaround for AsyncStorage not having listeners)
+    // Only update state if value actually changed
+    const interval = setInterval(() => {
+      loadPhasePreference(true); // Pass silent flag to skip logging
+    }, 2000); // Check every 2 seconds instead of 1
+
+    return () => clearInterval(interval);
   }, []);
 
-  const loadPhasePreference = async () => {
+  const loadPhasePreference = async (silent = false) => {
     try {
       const value = await AsyncStorage.getItem('isPhase2Enabled');
-      if (value !== null) {
-        setIsPhase2Enabled(JSON.parse(value));
+
+      // Only log and update if value has changed
+      if (value !== lastKnownValue) {
+        if (!silent) {
+          console.log('[PhaseContext] Phase value changed:', value);
+        }
+        setLastKnownValue(value);
+
+        if (value !== null) {
+          const phase2Enabled = JSON.parse(value);
+          setIsPhase2Enabled(phase2Enabled);
+        }
       }
     } catch (error) {
       console.error('Error loading phase preference:', error);
     } finally {
-      setIsLoading(false);
+      if (isLoading) {
+        setIsLoading(false);
+      }
     }
   };
 

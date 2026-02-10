@@ -54,14 +54,20 @@ export const AuthProvider = ({ children }) => {
         }
 
         // Build user data
+        // Handle different possible userType field names from backend
+        const userType = storedUser?.userType || storedUser?.user_type || storedUser?.type || 'USER';
+
         const userData = {
           id: storedUser?.id,
           name: storedUser?.name,
           email: storedUser?.email,
+          userType: userType,
           onboardingComplete: prefs.onboardingCompleted || false,
           phase: userPhase,
           preferences: prefs,
         };
+
+        console.log('[AuthContext] Restored user type:', userType);
 
         console.log('[AuthContext] User data loaded:', userData);
 
@@ -138,9 +144,14 @@ export const AuthProvider = ({ children }) => {
 
       try {
         const parsedResponse = JSON.parse(responseText);
+        console.log('[AuthContext] Full login response:', parsedResponse);
         token = parsedResponse.token;
         // Check if user data is nested in a 'user' property
         userData = parsedResponse.user || parsedResponse;
+        console.log('[AuthContext] Extracted userData:', userData);
+        console.log('[AuthContext] userData.userType:', userData?.userType);
+        console.log('[AuthContext] userData.user_type:', userData?.user_type);
+        console.log('[AuthContext] userData.type:', userData?.type);
         data = parsedResponse;
       } catch (parseError) {
         // Response is plain text token
@@ -181,16 +192,21 @@ export const AuthProvider = ({ children }) => {
       console.log('[AuthContext] Phase:', userPhase);
 
       // Build final user data
+      // Handle different possible userType field names from backend
+      const userType = userData?.userType || userData?.user_type || userData?.type || 'USER';
+
       const finalUserData = {
         id: userData?.id,
         name: userData?.name,
         email: userData?.email || email,
+        userType: userType,
         onboardingComplete: prefs.onboardingCompleted || false,
         phase: userPhase,
         preferences: prefs,
       };
 
       console.log('[AuthContext] Final user data:', finalUserData);
+      console.log('[AuthContext] User type set to:', userType);
 
       // Save to storage
       await AsyncStorage.setItem('user_data', JSON.stringify(finalUserData));
