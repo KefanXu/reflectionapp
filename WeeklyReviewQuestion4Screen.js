@@ -21,6 +21,7 @@ export default function WeeklyReviewQuestion4Screen({
   onNext,
   onBack,
   onClose,
+  isSubmitting = false,
 }) {
   const [selectedAnswer, setSelectedAnswer] = useState(
     initialAnswer?.response ? parseInt(initialAnswer.response, 10) : null
@@ -90,7 +91,8 @@ export default function WeeklyReviewQuestion4Screen({
           variant="primary"
           title="Finish"
           onPress={handleNext}
-          disabled={!selectedAnswer}
+          disabled={!selectedAnswer || isSubmitting}
+          loading={isSubmitting}
         />
       </View>
     </SafeAreaView>

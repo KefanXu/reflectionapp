@@ -6,7 +6,7 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
-  Image,
+  ActivityIndicator,
   Platform,
   StatusBar as RNStatusBar,
 } from 'react-native';
@@ -15,10 +15,17 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import Button from './components/Button';
 import ScreenHeader from './components/ScreenHeader';
+import LocalMediaViewer from './components/LocalMediaViewer';
 import colors from './constants/colors';
+import { copyMediaToDocuments, resolveMediaType } from './utils/mediaStorage';
 
-export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
-  const [selectedMedia, setSelectedMedia] = useState(null);
+export default function MediaSelectionScreen({ initialMedia = null, userId, onSave, onBack, onClose }) {
+  // mediaItem holds { localUri, mediaType } after the file is copied to documents.
+  // Initialise from initialMedia so re-opening the screen shows the previously selected file.
+  const [mediaItem, setMediaItem] = useState(
+    initialMedia?.mediaLink ? { localUri: initialMedia.mediaLink, mediaType: initialMedia.mediaType } : null
+  );
+  const [isSaving, setIsSaving] = useState(false);
 
   const requestPermissions = async () => {
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -46,6 +53,20 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
     return true;
   };
 
+  const pickAndCopy = async (asset) => {
+    setIsSaving(true);
+    try {
+      const mediaType = resolveMediaType(asset.uri, asset.mimeType ?? asset.type);
+      const { localUri } = await copyMediaToDocuments(asset.uri, mediaType, userId);
+      setMediaItem({ localUri, mediaType });
+    } catch (error) {
+      console.error('Error saving media to device:', error);
+      Alert.alert('Error', 'Failed to save media to device. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleSelectMedia = async () => {
     const hasPermission = await requestPermissions();
     if (!hasPermission) return;
@@ -59,7 +80,7 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
       });
 
       if (!result.canceled && result.assets && result.assets[0]) {
-        setSelectedMedia(result.assets[0]);
+        await pickAndCopy(result.assets[0]);
       }
     } catch (error) {
       console.error('Error selecting media:', error);
@@ -79,7 +100,7 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
       });
 
       if (!result.canceled && result.assets && result.assets[0]) {
-        setSelectedMedia(result.assets[0]);
+        await pickAndCopy(result.assets[0]);
       }
     } catch (error) {
       console.error('Error taking photo:', error);
@@ -88,16 +109,16 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
   };
 
   const handleSave = () => {
-    if (selectedMedia) {
-      onSave({ media: selectedMedia });
+    if (mediaItem) {
+      // Pass { mediaLink, mediaType } matching the API schema
+      onSave({ mediaLink: mediaItem.localUri, mediaType: mediaItem.mediaType });
     } else {
-      // Even if no media is selected, we can still save (user might want to skip)
-      onSave({ media: null });
+      onSave(null);
     }
   };
 
   const handleClose = () => {
-    if (selectedMedia) {
+    if (mediaItem) {
       Alert.alert(
         'Discard Media',
         'Are you sure you want to discard the selected media?',
@@ -112,7 +133,16 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
   };
 
   const renderMediaPreview = () => {
-    if (!selectedMedia) {
+    if (isSaving) {
+      return (
+        <View style={[styles.mediaSelector, styles.loadingContainer]}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={styles.savingText}>Saving to device…</Text>
+        </View>
+      );
+    }
+
+    if (!mediaItem) {
       return (
         <TouchableOpacity style={styles.mediaSelector} onPress={handleSelectMedia}>
           <View style={styles.mediaPlaceholder}>
@@ -127,9 +157,14 @@ export default function MediaSelectionScreen({ onSave, onBack, onClose }) {
 
     return (
       <View style={styles.mediaPreview}>
-        <Image source={{ uri: selectedMedia.uri }} style={styles.selectedMedia} />
-        <TouchableOpacity 
-          style={styles.changeMediaButton} 
+        <LocalMediaViewer
+          mediaLink={mediaItem.localUri}
+          mediaType={mediaItem.mediaType}
+          style={styles.selectedMedia}
+          imageStyle={styles.selectedMedia}
+        />
+        <TouchableOpacity
+          style={styles.changeMediaButton}
           onPress={handleSelectMedia}
         >
           <Text style={styles.changeMediaText}>Change Media</Text>
@@ -250,5 +285,14 @@ const styles = StyleSheet.create({
   },
   cameraButton: {
     marginBottom: 12,
+  },
+  loadingContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 12,
+  },
+  savingText: {
+    fontSize: 14,
+    color: colors.textTertiary,
   },
 }); 

@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import apiCache, { CACHE_CONFIG, invalidateJournals, invalidateScales, invalidateScaleReviews } from './apiCache';
 
 // Base API URL - update this to match your backend
 export const API_BASE_URL = 'http://192.168.2.15:8000/api';
@@ -28,9 +29,23 @@ export const resetLogoutState = () => {
  * Makes an authenticated API request
  * @param {string} endpoint - The API endpoint (e.g., '/journal/month/2024/1')
  * @param {object} options - Fetch options (method, body, etc.)
+ * @param {object} cacheOptions - Cache configuration { useCache, maxAge, forceRefresh }
  * @returns {Promise<object>} - The API response
  */
-export const apiRequest = async (endpoint, options = {}) => {
+export const apiRequest = async (endpoint, options = {}, cacheOptions = {}) => {
+  const { useCache = false, maxAge = 60000, forceRefresh = false } = cacheOptions;
+  const method = options.method || 'GET';
+
+  // Only use cache for GET requests
+  if (useCache && method === 'GET' && !forceRefresh) {
+    const cacheKey = apiCache.generateKey(endpoint);
+    const cached = apiCache.get(cacheKey, maxAge);
+
+    if (cached) {
+      console.log('[API] Returning cached data for:', endpoint);
+      return cached;
+    }
+  }
   try {
     // Get JWT token from storage
     const token = await AsyncStorage.getItem('jwt_token');
@@ -176,6 +191,12 @@ export const apiRequest = async (endpoint, options = {}) => {
       };
     }
 
+    // Cache successful GET responses if caching is enabled
+    if (useCache && method === 'GET') {
+      const cacheKey = apiCache.generateKey(endpoint);
+      apiCache.set(cacheKey, data);
+    }
+
     return data;
   } catch (error) {
     console.error('API Request Error:', {
@@ -192,12 +213,15 @@ export const apiRequest = async (endpoint, options = {}) => {
  * Fetches journal records for a specific month
  * @param {number} year - The year (e.g., 2024)
  * @param {number} month - The month (1-12)
+ * @param {boolean} forceRefresh - Force refresh from server
  * @returns {Promise<Array>} - Array of journal records
  */
-export const fetchMonthJournals = async (year, month) => {
-  const data = await apiRequest(`/journal/month/${year}/${month}`, {
-    method: 'GET',
-  });
+export const fetchMonthJournals = async (year, month, forceRefresh = false) => {
+  const data = await apiRequest(
+    `/journal/month/${year}/${month}`,
+    { method: 'GET' },
+    { useCache: true, maxAge: CACHE_CONFIG.MONTH_JOURNALS, forceRefresh }
+  );
   return Array.isArray(data) ? data : [];
 };
 
@@ -218,6 +242,9 @@ export const createJournalEntry = async (journalData) => {
   const endTime = Date.now();
   console.log('createJournalEntry completed in', endTime - startTime, 'ms');
   console.log('createJournalEntry response:', JSON.stringify(result, null, 2));
+
+  // Invalidate journal caches after mutation
+  invalidateJournals();
 
   return result;
 };
@@ -257,6 +284,9 @@ export const updateJournalEntry = async (journalId, journalData) => {
     console.log('updateJournalEntry completed in', endTime - startTime, 'ms');
     console.log('updateJournalEntry response:', JSON.stringify(result, null, 2));
 
+    // Invalidate journal caches after mutation
+    invalidateJournals();
+
     return result;
   } catch (error) {
     const endTime = Date.now();
@@ -279,12 +309,15 @@ export const deleteJournalEntry = async (journalId) => {
 
 /**
  * Fetches all journal records
+ * @param {boolean} forceRefresh - Force refresh from server
  * @returns {Promise<Array>} - Array of all journal records
  */
-export const fetchAllJournalRecords = async () => {
-  const data = await apiRequest('/journal/records', {
-    method: 'GET',
-  });
+export const fetchAllJournalRecords = async (forceRefresh = false) => {
+  const data = await apiRequest(
+    '/journal/records',
+    { method: 'GET' },
+    { useCache: true, maxAge: CACHE_CONFIG.ALL_JOURNALS, forceRefresh }
+  );
   return Array.isArray(data) ? data : [];
 };
 
@@ -313,13 +346,16 @@ export const fetchJournalRecordsByScale = async (scaleId) => {
  * Fetches scale reviews for a specific month
  * @param {number} year - The year (e.g., 2024)
  * @param {number} month - The month (1-12)
+ * @param {boolean} forceRefresh - Force refresh from server
  * @returns {Promise<Array>} - Array of scale review records
  */
-export const fetchScaleReviews = async (year, month) => {
+export const fetchScaleReviews = async (year, month, forceRefresh = false) => {
   try {
-    const data = await apiRequest(`/scale-review/month/${year}/${month}`, {
-      method: 'GET',
-    });
+    const data = await apiRequest(
+      `/scale-review/month/${year}/${month}`,
+      { method: 'GET' },
+      { useCache: true, maxAge: CACHE_CONFIG.SCALE_REVIEWS, forceRefresh }
+    );
     return Array.isArray(data) ? data : [];
   } catch (error) {
     // Return empty array if no reviews found (404) or other errors
@@ -333,13 +369,16 @@ export const fetchScaleReviews = async (year, month) => {
 
 /**
  * Fetches the currently active reflection scale
+ * @param {boolean} forceRefresh - Force refresh from server
  * @returns {Promise<object|null>} - The active scale object or null if none exists
  */
-export const fetchActiveScale = async () => {
+export const fetchActiveScale = async (forceRefresh = false) => {
   try {
-    const data = await apiRequest('/scale/active', {
-      method: 'GET',
-    });
+    const data = await apiRequest(
+      '/scale/active',
+      { method: 'GET' },
+      { useCache: true, maxAge: CACHE_CONFIG.ACTIVE_SCALE, forceRefresh }
+    );
     console.log('fetchActiveScale response:', JSON.stringify(data, null, 2));
     return data;
   } catch (error) {
@@ -387,10 +426,15 @@ export const createScale = async (scaleData) => {
     tokenLength: token ? token.length : 0
   });
 
-  return await apiRequest('/scale/new', {
+  const result = await apiRequest('/scale/new', {
     method: 'POST',
     body: JSON.stringify(scaleData),
   });
+
+  // Invalidate scale caches after mutation
+  invalidateScales();
+
+  return result;
 };
 
 /**
@@ -428,6 +472,9 @@ export const updateActiveScale = async (scaleId) => {
   const endTime = Date.now();
   console.log('updateActiveScale completed in', endTime - startTime, 'ms');
   console.log('updateActiveScale response:', JSON.stringify(result, null, 2));
+
+  // Invalidate scale caches after mutation
+  invalidateScales();
 
   return result;
 };
@@ -551,6 +598,9 @@ export const createScaleReview = async (reviewData) => {
   console.log('createScaleReview completed in', endTime - startTime, 'ms');
   console.log('createScaleReview response:', JSON.stringify(result, null, 2));
 
+  // Invalidate scale review caches after mutation
+  invalidateScaleReviews();
+
   return result;
 };
 
@@ -572,6 +622,9 @@ export const updateScaleReview = async (reviewId, reviewData) => {
   const endTime = Date.now();
   console.log('updateScaleReview completed in', endTime - startTime, 'ms');
   console.log('updateScaleReview response:', JSON.stringify(result, null, 2));
+
+  // Invalidate scale review caches after mutation
+  invalidateScaleReviews();
 
   return result;
 };

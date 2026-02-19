@@ -24,7 +24,7 @@ import colors from './constants/colors';
 const { width: screenWidth } = Dimensions.get('window');
 const ITEM_WIDTH = 140;
 
-export default function MoodJournalScreen({ activeScale, initialValue, onNext, onBack, onClose }) {
+export default function MoodJournalScreen({ activeScale, initialValue, onNext, onBack, onClose, isSubmitting = false }) {
   // Use active scale values or fallback to defaults
   const MIN_VALUE = activeScale?.min ?? 0;
   const MAX_VALUE = activeScale?.max ?? 10;
@@ -215,7 +215,13 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
           title="Enter manually"
           onPress={() => setShowManualModal(true)}
         />
-        <Button variant="primary" title="Record mood" onPress={() => onNext(selectedValue)} />
+        <Button
+          variant="primary"
+          title="Record mood"
+          onPress={() => onNext(selectedValue)}
+          loading={isSubmitting}
+          disabled={isSubmitting}
+        />
       </View>
 
       {/* Manual Input Modal */}

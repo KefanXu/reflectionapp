@@ -12,6 +12,7 @@ import {
   StatusBar,
   ActivityIndicator,
   Alert,
+  RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from './AuthContext';
@@ -76,8 +77,11 @@ export default function DashboardScreen() {
   const [activeScale, setActiveScale] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingScale, setIsLoadingScale] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [hasScaleError, setHasScaleError] = useState(false);
+  const [isRateLimited, setIsRateLimited] = useState(false);
+  const [rateLimitResetTime, setRateLimitResetTime] = useState(null);
   const [currentDisplayMonth, setCurrentDisplayMonth] = useState({
     year: new Date().getFullYear(),
     month: new Date().getMonth() + 1
@@ -125,13 +129,13 @@ export default function DashboardScreen() {
   }, [user?.preferences]);
 
   // Load active reflection scale
-  const loadActiveScale = async () => {
+  const loadActiveScale = async (forceRefresh = false) => {
     try {
       console.log('[Dashboard] ===== LOADING ACTIVE SCALE =====');
       setIsLoadingScale(true);
       setHasScaleError(false);
 
-      const scale = await fetchActiveScale();
+      const scale = await fetchActiveScale(forceRefresh);
       console.log('[Dashboard] Fetched active scale:', scale);
       console.log('[Dashboard] Active scale ID:', scale?._id);
       console.log('[Dashboard] Active scale status:', scale?.status);
@@ -157,9 +161,9 @@ export default function DashboardScreen() {
   };
 
   // Load all journal records for trend visualizations
-  const loadAllJournalRecords = async () => {
+  const loadAllJournalRecords = async (forceRefresh = false) => {
     try {
-      const allRecords = await fetchAllJournalRecords();
+      const allRecords = await fetchAllJournalRecords(forceRefresh);
       console.log('Loaded all journal records:', allRecords.length, 'records');
       console.log('Sample record:', allRecords[0]);
 
@@ -219,25 +223,38 @@ export default function DashboardScreen() {
         return;
       }
 
+      // Handle 429 Rate Limiting - keep existing data
+      if (error.isRateLimited || error.status === 429) {
+        console.warn('[Dashboard] Rate limited on all journal records');
+        return;
+      }
+
       setAllJournalRecords([]);
     }
   };
 
-  const loadMonthData = async (year, month) => {
+  const loadMonthData = async (year, month, forceRefresh = false) => {
     try {
-      console.log('[Dashboard] loadMonthData - Loading data for:', year, month);
+      console.log('[Dashboard] loadMonthData - Loading data for:', year, month, 'forceRefresh:', forceRefresh);
       setIsLoading(true);
       setHasError(false);
+      setIsRateLimited(false);
 
       // Fetch journal records and scale reviews with individual error handling
-      const journalsPromise = fetchMonthJournals(year, month).catch(error => {
+      const journalsPromise = fetchMonthJournals(year, month, forceRefresh).catch(error => {
         console.warn('Failed to fetch journals:', error);
-        return []; // Return empty array on error
+        if (error.isRateLimited || error.status === 429) {
+          throw error; // Re-throw rate limit errors to be caught by outer catch
+        }
+        return []; // Return empty array on other errors
       });
 
-      const reviewsPromise = fetchScaleReviews(year, month).catch(error => {
+      const reviewsPromise = fetchScaleReviews(year, month, forceRefresh).catch(error => {
         console.warn('Failed to fetch scale reviews:', error);
-        return []; // Return empty array on error
+        if (error.isRateLimited || error.status === 429) {
+          throw error; // Re-throw rate limit errors to be caught by outer catch
+        }
+        return []; // Return empty array on other errors
       });
 
       // Fetch both in parallel
@@ -260,6 +277,18 @@ export default function DashboardScreen() {
         return;
       }
 
+      // Handle 429 Rate Limiting
+      if (error.isRateLimited || error.status === 429) {
+        console.warn('[Dashboard] Rate limited!');
+        setIsRateLimited(true);
+        // Set reset time to 15 minutes from now
+        const resetTime = new Date();
+        resetTime.setMinutes(resetTime.getMinutes() + 15);
+        setRateLimitResetTime(resetTime);
+        // Keep existing data if available, don't clear it
+        return;
+      }
+
       setHasError(true);
       setJournalRecords([]); // Set empty array to show zero state
       setScaleReviews([]);
@@ -271,7 +300,38 @@ export default function DashboardScreen() {
   // Handler for calendar month change
   const handleCalendarMonthChange = (year, month) => {
     console.log('Calendar month changed to:', year, month);
-    loadMonthData(year, month);
+    loadMonthData(year, month, false); // Use cache when changing months
+  };
+
+  // Handler for pull-to-refresh
+  const handleRefresh = async () => {
+    console.log('[Dashboard] ===== PULL TO REFRESH TRIGGERED =====');
+    setIsRefreshing(true);
+
+    try {
+      // Force refresh all data from server
+      console.log('[Dashboard] Fetching fresh data from server...');
+      await Promise.all([
+        loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, true),
+        loadActiveScale(true),
+        loadAllJournalRecords(true),
+      ]);
+      console.log('[Dashboard] All data refreshed successfully');
+    } catch (error) {
+      console.error('[Dashboard] Error during refresh:', error);
+
+      // Show alert for rate limiting during pull-to-refresh
+      if (error.isRateLimited || error.status === 429) {
+        Alert.alert(
+          'Too Many Requests',
+          'You\'ve made too many requests. Please wait 15 minutes before trying again.',
+          [{ text: 'OK' }]
+        );
+      }
+    } finally {
+      console.log('[Dashboard] ===== PULL TO REFRESH COMPLETED =====');
+      setIsRefreshing(false);
+    }
   };
 
   // Check if today's journal exists
@@ -370,6 +430,7 @@ export default function DashboardScreen() {
   const todoTasks = getTodoTasks();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   const handleSubmitMoodJournal = async (data) => {
     // Prevent double submission
@@ -379,6 +440,10 @@ export default function DashboardScreen() {
     }
 
     setIsSubmitting(true);
+
+    // Clear rate limit state when attempting a new submission
+    setIsRateLimited(false);
+    setRateLimitResetTime(null);
 
     // Extract all the details from each step
     const {
@@ -451,9 +516,10 @@ export default function DashboardScreen() {
       setShowSuccess(true);
 
       // Reload month data in the background to update UI (includes journals and scale reviews)
-      loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+      // Cache was already invalidated by the API call, so this will fetch fresh data
+      loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
       // Reload all journal records for trend visualizations
-      loadAllJournalRecords();
+      loadAllJournalRecords(false);
     } catch (error) {
       console.error('Error saving mood journal:', error);
 
@@ -461,6 +527,21 @@ export default function DashboardScreen() {
       if (error.isUnauthorized || error.status === 401) {
         alert('Your session has expired. Please login again.');
         logout();
+        return;
+      }
+
+      // Handle 429 Rate Limiting
+      if (error.isRateLimited || error.status === 429) {
+        setIsRateLimited(true);
+        const resetTime = new Date();
+        resetTime.setMinutes(resetTime.getMinutes() + 15);
+        setRateLimitResetTime(resetTime);
+
+        Alert.alert(
+          'Too Many Requests',
+          `You've made too many requests. Please wait 15 minutes before trying again.\n\nTry again after ${resetTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          [{ text: 'OK' }]
+        );
         return;
       }
 
@@ -532,7 +613,15 @@ export default function DashboardScreen() {
 
   const handleMoodDetailsNext = (data) => {
     setMoodData(data);
-    handleSubmitMoodJournal(data);
+    // Journal was already submitted by MoodDetailsScreen (with media support).
+    // Do NOT call handleSubmitMoodJournal here — that would create a duplicate entry.
+    setEditingJournalId(null);
+    setEditingJournalData(null);
+    setSelectedJournalDate(null);
+    setShowSuccess(true);
+    // Refresh data in background (cache was invalidated by MoodDetailsScreen's API call)
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
+    loadAllJournalRecords(false);
   };
 
   const handleSuccessBackToDashboard = () => {
@@ -545,17 +634,17 @@ export default function DashboardScreen() {
     setEditingJournalData(null);
     setSelectedJournalDate(null);
 
-    // Refresh data when returning to dashboard
-    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
-    loadAllJournalRecords();
+    // Refresh data when returning to dashboard (cache already invalidated)
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
+    loadAllJournalRecords(false);
   };
 
   const handleSuccessEditResponse = async () => {
     setShowSuccess(false);
 
-    // Refresh data in the background to get the latest journal entry
-    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
-    loadAllJournalRecords();
+    // Refresh data in the background to get the latest journal entry (cache already invalidated)
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
+    loadAllJournalRecords(false);
 
     // Keep the editing state and go back to mood journal screen
     // (editingJournalId, editingJournalData, and moodValue are already set)
@@ -645,6 +734,14 @@ export default function DashboardScreen() {
 
   // Question 4 handlers
   const handleQuestion4Next = async (answer) => {
+    // Prevent double submission
+    if (isSubmittingReview) {
+      console.log('[Review] Already submitting, ignoring duplicate call');
+      return;
+    }
+
+    setIsSubmittingReview(true);
+
     const finalAnswers = { ...weeklyReviewAnswers, question4: answer };
     setWeeklyReviewAnswers(finalAnswers);
 
@@ -654,14 +751,18 @@ export default function DashboardScreen() {
     // Submit to API
     try {
       await submitWeeklyReviewAnswers(finalAnswers);
+
+      // Show completion screen
+      setShowWeeklyQuestion4(false);
+      setShowWeeklyCompletion(true);
     } catch (error) {
       console.error('Failed to submit weekly review:', error);
       // Continue to completion screen even if submission fails
+      setShowWeeklyQuestion4(false);
+      setShowWeeklyCompletion(true);
+    } finally {
+      setIsSubmittingReview(false);
     }
-
-    // Show completion screen
-    setShowWeeklyQuestion4(false);
-    setShowWeeklyCompletion(true);
   };
 
   const handleQuestion4Back = () => {
@@ -705,8 +806,8 @@ export default function DashboardScreen() {
       // Clear editing state
       setEditingScaleReviewId(null);
 
-      // Reload scale reviews for the current month
-      await loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
+      // Reload scale reviews for the current month (cache already invalidated)
+      await loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
 
       return result;
     } catch (error) {
@@ -844,10 +945,10 @@ export default function DashboardScreen() {
   };
 
   const handleCreateScaleNext = async () => {
-    // Scale created via OnboardingScreen4 - reload active scale
+    // Scale created via OnboardingScreen4 - reload active scale (cache already invalidated)
     setShowCreateScale(false);
     setCreateScaleSource(null);
-    await loadActiveScale();
+    await loadActiveScale(false);
   };
 
   const handleAccountSettingsBack = () => {
@@ -958,13 +1059,6 @@ export default function DashboardScreen() {
     }
   };
 
-  // Show account settings screen if active
-  if (showAccountSettings) {
-    return (
-      <AccountSettingsScreen onBack={handleAccountSettingsBack} />
-    );
-  }
-
   const handleCalendarScaleReviewAction = (date, reviewData) => {
     console.log('Calendar scale review action:', { date, reviewData });
 
@@ -1043,6 +1137,7 @@ export default function DashboardScreen() {
         onNext={handleQuestion4Next}
         onBack={handleQuestion4Back}
         onClose={handleWeeklyReviewClose}
+        isSubmitting={isSubmittingReview}
       />
     );
   }
@@ -1132,15 +1227,32 @@ export default function DashboardScreen() {
         onNext={handleMoodJournalNext}
         onBack={handleMoodJournalBack}
         onClose={handleMoodJournalClose}
+        isSubmitting={isSubmitting}
       />
     );
   }
 
   return (
-    <View style={styles.container}>
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Header */}
-        <View style={styles.header}>
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.container}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              tintColor={colors.primary} // iOS spinner color
+              colors={[colors.primary, colors.primaryDark]} // Android spinner colors
+              progressBackgroundColor={colors.white} // Android background
+              title="Pull to refresh" // iOS text (optional)
+              titleColor={colors.textSecondary} // iOS text color
+            />
+          }
+        >
+          {/* Header */}
+          <View style={styles.header}>
           <Logo size="small" />
           <TouchableOpacity style={styles.userSection} onPress={() => setShowMenu(true)}>
             <Text style={styles.userName}>{user?.name}</Text>
@@ -1189,6 +1301,19 @@ export default function DashboardScreen() {
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={colors.primary} />
               <Text style={styles.loadingText}>Loading...</Text>
+            </View>
+          ) : isRateLimited ? (
+            <View style={styles.zeroStateContainer}>
+              <Ionicons name="time-outline" size={48} color={colors.error} />
+              <Text style={styles.rateLimitTitle}>Too many requests</Text>
+              <Text style={styles.rateLimitText}>
+                You've made too many requests. Please wait 15 minutes before trying again.
+              </Text>
+              {rateLimitResetTime && (
+                <Text style={styles.rateLimitTimer}>
+                  Try again after {rateLimitResetTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+              )}
             </View>
           ) : hasError ? (
             <View style={styles.zeroStateContainer}>
@@ -1334,25 +1459,40 @@ export default function DashboardScreen() {
             </>
           )}
         </View>
-      </ScrollView>
+        </ScrollView>
 
-      {/* Floating Action Button */}
-      <TouchableOpacity
-        style={styles.fab}
-        onPress={() => {
-          setEditingJournalId(null);
-          setEditingJournalData(null);
-          setSelectedJournalDate(new Date().toISOString());
-          setShowMoodJournal(true);
-        }}
+        {/* Floating Action Button */}
+        <TouchableOpacity
+          style={styles.fab}
+          onPress={() => {
+            setEditingJournalId(null);
+            setEditingJournalData(null);
+            setSelectedJournalDate(new Date().toISOString());
+            setShowMoodJournal(true);
+          }}
+        >
+          <Ionicons name="add" size={28} color={colors.white} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Account Settings Modal */}
+      <Modal
+        visible={showAccountSettings}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={handleAccountSettingsBack}
       >
-        <Ionicons name="add" size={28} color={colors.white} />
-      </TouchableOpacity>
-    </View>
+        <AccountSettingsScreen onBack={handleAccountSettingsBack} />
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.background,
@@ -1370,7 +1510,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingVertical: 16,
-    paddingTop: Platform.OS === 'ios' ? 60 : 16,
   },
   userSection: {
     flexDirection: 'row',
@@ -1559,6 +1698,28 @@ const styles = StyleSheet.create({
     color: colors.textTertiary,
     textAlign: 'center',
     paddingHorizontal: 20,
+  },
+  rateLimitTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: colors.error,
+    marginTop: 16,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  rateLimitText: {
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    paddingHorizontal: 20,
+    lineHeight: 20,
+  },
+  rateLimitTimer: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    marginTop: 12,
+    textAlign: 'center',
   },
   fab: {
     position: 'absolute',

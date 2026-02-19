@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -6,138 +6,208 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
-  Image,
-  Platform,
-  StatusBar as RNStatusBar,
+  ActivityIndicator,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { SvgUri } from 'react-native-svg';
 import {
   GestureHandlerRootView,
   PanGestureHandler,
-  State
+  State,
 } from 'react-native-gesture-handler';
 import Button from './components/Button';
 import ScreenHeader from './components/ScreenHeader';
 import colors from './constants/colors';
+import { saveDrawingSvg } from './utils/mediaStorage';
 
-export default function DrawingScreen({ onSave, onBack, onClose, initialDrawing = null }) {
-  const [drawingMode, setDrawingMode] = useState('brush'); // 'brush' or 'eraser'
-  const [brushSize, setBrushSize] = useState(5);
-  const [eraserSize, setEraserSize] = useState(10);
-  const [uploadedImage, setUploadedImage] = useState(initialDrawing);
+// ── Constants ───────────────────────────────────────────────────────────────
+
+const PALETTE = [
+  '#000000',
+  '#EF4444',
+  '#3B82F6',
+  '#22C55E',
+  '#A855F7',
+  '#F97316',
+];
+
+const SIZES = [3, 6, 12, 20];
+const ERASER_STROKE_SIZE = 24;
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * Convert an array of { x, y } points into a smooth SVG path string using
+ * quadratic Bézier curves through midpoints.
+ */
+const pointsToSvgPath = (points) => {
+  if (!points || points.length === 0) return '';
+
+  if (points.length === 1) {
+    const { x, y } = points[0];
+    // Single tap → tiny line so it renders as a dot
+    return `M ${x.toFixed(1)} ${y.toFixed(1)} L ${(x + 0.1).toFixed(1)} ${y.toFixed(1)}`;
+  }
+
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+
+  if (points.length === 2) {
+    d += ` L ${points[1].x.toFixed(1)} ${points[1].y.toFixed(1)}`;
+    return d;
+  }
+
+  // Smooth curve: quadratic bezier through each control point, landing at the
+  // midpoint between consecutive points.
+  for (let i = 1; i < points.length - 1; i++) {
+    const mx = ((points[i].x + points[i + 1].x) / 2).toFixed(1);
+    const my = ((points[i].y + points[i + 1].y) / 2).toFixed(1);
+    d += ` Q ${points[i].x.toFixed(1)} ${points[i].y.toFixed(1)} ${mx} ${my}`;
+  }
+
+  // Close to the last point
+  const last = points[points.length - 1];
+  d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+
+  return d;
+};
+
+// ── Component ────────────────────────────────────────────────────────────────
+
+export default function DrawingScreen({ userId, onSave, onBack, onClose, initialDrawing = null }) {
+  // If a saved drawing exists, start in preview mode so the user sees what
+  // they drew before. They can tap "Start over" to discard it and draw again.
+  const [isPreviewMode, setIsPreviewMode] = useState(
+    !!(initialDrawing?.mediaType === 'DRAWING' && initialDrawing?.mediaLink)
+  );
+
   const [paths, setPaths] = useState([]);
-  const [currentPath, setCurrentPath] = useState([]);
-  const canvasRef = useRef(null);
+  const [currentPath, setCurrentPath] = useState(null); // stroke being drawn right now
+  const [isEraser, setIsEraser] = useState(false);
+  const [selectedColor, setSelectedColor] = useState('#000000');
+  const [selectedSize, setSelectedSize] = useState(6);
+  const [isSaving, setIsSaving] = useState(false);
+  const [canvasSize, setCanvasSize] = useState({ width: 1, height: 1 });
+
+  // Refs mirror state so gesture callbacks (outside React render) see fresh values
+  const currentPathRef = useRef(null);
+  const isEraserRef = useRef(isEraser);
+  const selectedColorRef = useRef(selectedColor);
+  const selectedSizeRef = useRef(selectedSize);
+
+  useEffect(() => { isEraserRef.current = isEraser; }, [isEraser]);
+  useEffect(() => { selectedColorRef.current = selectedColor; }, [selectedColor]);
+  useEffect(() => { selectedSizeRef.current = selectedSize; }, [selectedSize]);
+
+  // ── Gesture handling ───────────────────────────────────────────────────────
 
   const handleGestureEvent = (event) => {
-    const { x, y, state } = event.nativeEvent;
-    
+    if (!currentPathRef.current) return;
+    const { x, y } = event.nativeEvent;
+    const next = [...currentPathRef.current.points, { x, y }];
+    const updated = { ...currentPathRef.current, points: next };
+    currentPathRef.current = updated;
+    setCurrentPath(updated);
+  };
+
+  const handleStateChange = (event) => {
+    const { state, x, y } = event.nativeEvent;
+
     if (state === State.BEGAN) {
-      // Start new path
-      setCurrentPath([{ x, y }]);
-    } else if (state === State.ACTIVE) {
-      // Continue path
-      setCurrentPath(prev => [...prev, { x, y }]);
-    } else if (state === State.END) {
-      // Complete path
-      if (currentPath.length > 0) {
-        if (drawingMode === 'eraser') {
-          // Remove individual points that intersect with eraser
-          setPaths(prev => {
-            const newPaths = [];
-            for (let path of prev) {
-              const newPoints = [];
-              for (let pathPoint of path.points) {
-                let shouldKeepPoint = true;
-                // Check if this point intersects with any eraser point
-                for (let eraserPoint of currentPath) {
-                  const distance = Math.sqrt(
-                    Math.pow(pathPoint.x - eraserPoint.x, 2) + 
-                    Math.pow(pathPoint.y - eraserPoint.y, 2)
-                  );
-                  if (distance < eraserSize / 2) {
-                    shouldKeepPoint = false;
-                    break;
-                  }
-                }
-                if (shouldKeepPoint) {
-                  newPoints.push(pathPoint);
-                }
-              }
-              // Only keep the path if it still has points
-              if (newPoints.length > 0) {
-                newPaths.push({
-                  ...path,
-                  points: newPoints
-                });
-              }
-            }
-            return newPaths;
-          });
-        } else {
-          // Add new brush path
-          setPaths(prev => [...prev, {
-            points: [...currentPath],
-            mode: drawingMode,
-            size: brushSize,
-          }]);
-        }
-        setCurrentPath([]);
+      const stroke = {
+        points: [{ x, y }],
+        color: isEraserRef.current ? '#FFFFFF' : selectedColorRef.current,
+        size: isEraserRef.current ? ERASER_STROKE_SIZE : selectedSizeRef.current,
+        isEraser: isEraserRef.current,
+      };
+      currentPathRef.current = stroke;
+      setCurrentPath(stroke);
+
+    } else if (state === State.END || state === State.CANCELLED || state === State.FAILED) {
+      const stroke = currentPathRef.current;
+      if (stroke && stroke.points.length > 0) {
+        setPaths(prev => [...prev, stroke]);
       }
+      currentPathRef.current = null;
+      setCurrentPath(null);
     }
   };
 
-  const handleUploadPhoto = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert(
-        'Permission Required',
-        'Please grant permission to access your media library.',
-        [{ text: 'OK' }]
-      );
+  // ── Actions ────────────────────────────────────────────────────────────────
+
+  const handleUndo = () => setPaths(prev => prev.slice(0, -1));
+
+  const handleClear = () => {
+    if (paths.length === 0) return;
+    Alert.alert(
+      'Clear Canvas',
+      'Clear everything and start fresh?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear',
+          style: 'destructive',
+          onPress: () => { setPaths([]); setCurrentPath(null); },
+        },
+      ]
+    );
+  };
+
+  const handleStartOver = () => {
+    setPaths([]);
+    setCurrentPath(null);
+    setIsPreviewMode(false);
+  };
+
+  const handleSave = async () => {
+    if (isPreviewMode) {
+      // Keep the existing drawing unchanged
+      onSave({
+        drawing: {
+          mediaLink: initialDrawing.mediaLink,
+          mediaType: 'DRAWING',
+          hasContent: true,
+        },
+      });
       return;
     }
 
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.8,
-      });
+    if (paths.length === 0) {
+      // Nothing drawn – signal no drawing
+      onSave({ drawing: null });
+      return;
+    }
 
-      if (!result.canceled && result.assets && result.assets[0]) {
-        setUploadedImage(result.assets[0]);
-        setPaths([]); // Clear any existing drawings
-      }
+    setIsSaving(true);
+    try {
+      const { width, height } = canvasSize;
+
+      const pathElements = paths
+        .map(path => {
+          const d = pointsToSvgPath(path.points);
+          return `<path d="${d}" stroke="${path.color}" stroke-width="${path.size}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+        })
+        .join('\n  ');
+
+      const svgXml =
+        `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">\n` +
+        `  <rect width="${width}" height="${height}" fill="white"/>\n` +
+        `  ${pathElements}\n` +
+        `</svg>`;
+
+      const { localUri } = await saveDrawingSvg(svgXml, userId);
+      onSave({ drawing: { mediaLink: localUri, mediaType: 'DRAWING', hasContent: true } });
     } catch (error) {
-      console.error('Error selecting image:', error);
-      Alert.alert('Error', 'Failed to select image. Please try again.');
+      console.error('Error saving drawing:', error);
+      Alert.alert('Error', 'Failed to save your drawing. Please try again.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const handleRemoveImage = () => {
-    setUploadedImage(null);
-  };
-
-  const handleClearCanvas = () => {
-    setPaths([]);
-    setCurrentPath([]);
-  };
-
-  const handleSave = () => {
-    const drawingData = {
-      paths,
-      uploadedImage,
-      hasContent: paths.length > 0 || uploadedImage !== null,
-    };
-    onSave({ drawing: drawingData });
-  };
-
   const handleClose = () => {
-    if (paths.length > 0 || uploadedImage !== null) {
+    if (!isPreviewMode && paths.length > 0) {
       Alert.alert(
         'Discard Drawing',
         'Are you sure you want to discard your drawing?',
@@ -151,193 +221,188 @@ export default function DrawingScreen({ onSave, onBack, onClose, initialDrawing 
     }
   };
 
-  const renderCanvas = () => {
-    if (uploadedImage) {
-      return (
-        <View style={styles.imageContainer}>
-          <Image source={{ uri: uploadedImage.uri }} style={styles.uploadedImage} />
-          <TouchableOpacity style={styles.removeImageButton} onPress={handleRemoveImage}>
-            <Ionicons name="close-circle" size={24} color={colors.error} />
-          </TouchableOpacity>
-        </View>
-      );
-    }
+  // ── Render helpers ─────────────────────────────────────────────────────────
 
-    return (
-      <PanGestureHandler onGestureEvent={handleGestureEvent}>
-        <View style={styles.canvas}>
-          {/* Render existing paths */}
-          {paths.map((path, index) => (
-            <View key={index} style={styles.pathContainer}>
-              {path.points.map((point, pointIndex) => (
-                <View
-                  key={pointIndex}
-                  style={[
-                    styles.pathPoint,
-                    {
-                      left: point.x - path.size / 2,
-                      top: point.y - path.size / 2,
-                      width: path.size,
-                      height: path.size,
-                      backgroundColor: colors.black,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
+  const renderPreviewMode = () => (
+    <View style={styles.previewWrapper}>
+      <SvgUri
+        uri={initialDrawing.mediaLink}
+        width="100%"
+        height="100%"
+        onError={handleStartOver}
+      />
+      <TouchableOpacity style={styles.startOverButton} onPress={handleStartOver}>
+        <Ionicons name="refresh-outline" size={14} color={colors.textPrimary} />
+        <Text style={styles.startOverText}>Start over</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderDrawingCanvas = () => (
+    <PanGestureHandler
+      onGestureEvent={handleGestureEvent}
+      onHandlerStateChange={handleStateChange}
+    >
+      <View
+        style={styles.canvasInner}
+        onLayout={e => {
+          const { width, height } = e.nativeEvent.layout;
+          setCanvasSize({ width, height });
+        }}
+      >
+        <Svg style={StyleSheet.absoluteFill} width={canvasSize.width} height={canvasSize.height}>
+          <Rect width={canvasSize.width} height={canvasSize.height} fill="white" />
+
+          {paths.map((path, i) => (
+            <Path
+              key={i}
+              d={pointsToSvgPath(path.points)}
+              stroke={path.color}
+              strokeWidth={path.size}
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           ))}
-          
-          {/* Render current path (only for brush, not eraser) */}
-          {drawingMode === 'brush' && currentPath.map((point, index) => (
+
+          {currentPath && (
+            <Path
+              d={pointsToSvgPath(currentPath.points)}
+              stroke={currentPath.color}
+              strokeWidth={currentPath.size}
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+        </Svg>
+      </View>
+    </PanGestureHandler>
+  );
+
+  const renderToolbar = () => (
+    <View style={styles.toolbar}>
+      {/* Row 1: color palette + eraser swatch */}
+      <View style={styles.toolRow}>
+        {PALETTE.map(c => (
+          <TouchableOpacity
+            key={c}
+            style={[
+              styles.colorSwatch,
+              { backgroundColor: c },
+              selectedColor === c && !isEraser && styles.swatchSelected,
+            ]}
+            onPress={() => { setSelectedColor(c); setIsEraser(false); }}
+          />
+        ))}
+
+        {/* Eraser swatch – white circle with border */}
+        <TouchableOpacity
+          style={[
+            styles.colorSwatch,
+            styles.eraserSwatch,
+            isEraser && styles.swatchSelected,
+          ]}
+          onPress={() => setIsEraser(true)}
+        >
+          <Ionicons name="remove-outline" size={14} color={colors.textTertiary} />
+        </TouchableOpacity>
+      </View>
+
+      {/* Row 2: brush sizes + undo + clear */}
+      <View style={styles.toolRow}>
+        {SIZES.map(size => (
+          <TouchableOpacity
+            key={size}
+            style={[
+              styles.sizeButton,
+              !isEraser && selectedSize === size && styles.sizeButtonActive,
+            ]}
+            onPress={() => { setSelectedSize(size); setIsEraser(false); }}
+          >
             <View
-              key={`current-${index}`}
               style={[
-                styles.pathPoint,
+                styles.sizeDot,
                 {
-                  left: point.x - brushSize / 2,
-                  top: point.y - brushSize / 2,
-                  width: brushSize,
-                  height: brushSize,
-                  backgroundColor: colors.black,
+                  width: Math.min(size + 4, 22),
+                  height: Math.min(size + 4, 22),
+                  backgroundColor: isEraser ? colors.textTertiary : selectedColor,
                 },
               ]}
             />
-          ))}
-        </View>
-      </PanGestureHandler>
-    );
-  };
+          </TouchableOpacity>
+        ))}
 
-  const renderSizeOptions = () => {
-    const sizes = [3, 5, 8, 12];
-    const currentSize = drawingMode === 'brush' ? brushSize : eraserSize;
-    const setSize = drawingMode === 'brush' ? setBrushSize : setEraserSize;
+        <View style={styles.toolDivider} />
 
-    return (
-      <View style={styles.sizeContainer}>
-        <View style={styles.sizeSlider}>
-          {sizes.map((size) => (
-            <TouchableOpacity
-              key={size}
-              style={[
-                styles.sizeButton,
-                currentSize === size && styles.sizeButtonActive
-              ]}
-              onPress={() => setSize(size)}
-            >
-              <View
-                style={[
-                  styles.sizeIndicator,
-                  {
-                    width: size,
-                    height: size,
-                    backgroundColor: drawingMode === 'brush' ? colors.black : 'transparent',
-                    borderWidth: drawingMode === 'eraser' ? 2 : 0,
-                    borderColor: drawingMode === 'eraser' ? colors.black : 'transparent',
-                  }
-                ]}
-              />
-            </TouchableOpacity>
-          ))}
-        </View>
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={handleUndo}
+          disabled={paths.length === 0}
+        >
+          <Ionicons
+            name="arrow-undo-outline"
+            size={22}
+            color={paths.length === 0 ? colors.textTertiary : colors.textPrimary}
+          />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.actionButton}
+          onPress={handleClear}
+          disabled={paths.length === 0}
+        >
+          <Ionicons
+            name="trash-outline"
+            size={22}
+            color={paths.length === 0 ? colors.textTertiary : colors.textPrimary}
+          />
+        </TouchableOpacity>
       </View>
-    );
-  };
+    </View>
+  );
+
+  // ── Main render ────────────────────────────────────────────────────────────
 
   return (
     <GestureHandlerRootView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
         <StatusBar style="dark" />
-        
-        {/* Header */}
+
         <ScreenHeader onBack={onBack} onClose={handleClose} />
 
-        {/* Main Content */}
         <View style={styles.content}>
           <Text style={styles.question}>
             Add any abstract drawing or sketch that helps you journal your mood?
           </Text>
-          
-          {/* Canvas/Drawing Area */}
+
           <View style={styles.canvasContainer}>
-            {renderCanvas()}
+            {isPreviewMode ? renderPreviewMode() : renderDrawingCanvas()}
           </View>
 
-          {/* Tools */}
-          {!uploadedImage && (
-            <View style={styles.toolsContainer}>
-              <View style={styles.toolButtons}>
-                <TouchableOpacity
-                  style={[
-                    styles.toolButton,
-                    drawingMode === 'brush' && styles.toolButtonActive
-                  ]}
-                  onPress={() => setDrawingMode('brush')}
-                >
-                  <Ionicons
-                    name="brush-outline"
-                    size={20}
-                    color={drawingMode === 'brush' ? colors.primary : colors.textPrimary}
-                  />
-                  <Text style={[
-                    styles.toolButtonText,
-                    drawingMode === 'brush' && styles.toolButtonTextActive
-                  ]}>
-                    Brush
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.toolButton,
-                    drawingMode === 'eraser' && styles.toolButtonActive
-                  ]}
-                  onPress={() => setDrawingMode('eraser')}
-                >
-                  <Ionicons
-                    name="trash-outline"
-                    size={20}
-                    color={drawingMode === 'eraser' ? colors.primary : colors.textPrimary}
-                  />
-                  <Text style={[
-                    styles.toolButtonText,
-                    drawingMode === 'eraser' && styles.toolButtonTextActive
-                  ]}>
-                    Eraser
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.toolButton}
-                  onPress={handleClearCanvas}
-                >
-                  <Ionicons name="refresh-outline" size={20} color={colors.textPrimary} />
-                  <Text style={styles.toolButtonText}>Clear</Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Size Options */}
-              {renderSizeOptions()}
-            </View>
-          )}
-
-          {/* Upload Button */}
-          <Button
-            variant="secondary"
-            title="Upload"
-            onPress={handleUploadPhoto}
-            style={styles.uploadButton}
-          />
+          {!isPreviewMode && renderToolbar()}
         </View>
 
-        {/* Save Button */}
         <View style={styles.footer}>
-          <Button variant="primary" title="Save" onPress={handleSave} />
+          {isSaving ? (
+            <View style={styles.savingContainer}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={styles.savingText}>Saving drawing…</Text>
+            </View>
+          ) : (
+            <Button
+              variant="primary"
+              title={isPreviewMode ? 'Keep this drawing' : 'Save'}
+              onPress={handleSave}
+            />
+          )}
         </View>
       </SafeAreaView>
     </GestureHandlerRootView>
   );
 }
+
+// ── Styles ───────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   container: {
@@ -356,116 +421,134 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: 'bold',
     color: colors.textPrimary,
-    marginBottom: 32,
+    marginBottom: 24,
     textAlign: 'center',
   },
+
+  // ── Canvas ──────────────────────────────────────────────────────────────────
   canvasContainer: {
     flex: 1,
     backgroundColor: colors.white,
     borderRadius: 12,
-    marginBottom: 20,
+    marginBottom: 16,
     shadowColor: colors.black,
-    shadowOffset: {
-      width: 0,
-      height: 6,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 0,
-    elevation: 5,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    elevation: 4,
     overflow: 'hidden',
   },
-  canvas: {
+  canvasInner: {
     flex: 1,
-    backgroundColor: colors.white,
-    position: 'relative',
   },
-  pathContainer: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  pathPoint: {
-    position: 'absolute',
-    borderRadius: 50,
-  },
-  imageContainer: {
+
+  // Preview mode
+  previewWrapper: {
     flex: 1,
     position: 'relative',
   },
-  uploadedImage: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'contain',
-  },
-  removeImageButton: {
+  startOverButton: {
     position: 'absolute',
     top: 10,
     right: 10,
-    backgroundColor: colors.white,
-    borderRadius: 12,
-    padding: 4,
-  },
-  toolsContainer: {
-    marginBottom: 20,
-  },
-  toolButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginBottom: 16,
-  },
-  toolButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    backgroundColor: colors.white,
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.9)',
     borderRadius: 20,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 3,
+    elevation: 2,
   },
-  toolButtonActive: {
-    backgroundColor: colors.white,
-  },
-  toolButtonText: {
-    fontSize: 14,
-    color: colors.textPrimary,
-    marginLeft: 4,
+  startOverText: {
+    fontSize: 13,
     fontWeight: '500',
+    color: colors.textPrimary,
   },
-  toolButtonTextActive: {
-    color: colors.primary,
-    fontWeight: '600',
+
+  // ── Toolbar ─────────────────────────────────────────────────────────────────
+  toolbar: {
+    marginBottom: 16,
+    gap: 10,
   },
-  sizeContainer: {
-    alignItems: 'center',
-  },
-  sizeLabel: {
-    fontSize: 14,
-    color: colors.textTertiary,
-    marginBottom: 8,
-  },
-  sizeSlider: {
+  toolRow: {
     flexDirection: 'row',
-    gap: 12,
-  },
-  sizeButton: {
-    padding: 8,
-    backgroundColor: colors.white,
-    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
+  },
+
+  // Color swatches
+  colorSwatch: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+  },
+  eraserSwatch: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: 'rgba(0,0,0,0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  swatchSelected: {
+    borderWidth: 2.5,
+    borderColor: colors.primary,
+  },
+
+  // Size buttons
+  sizeButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: colors.white,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   sizeButtonActive: {
-    backgroundColor: colors.white,
+    backgroundColor: 'rgba(0,0,0,0.08)',
   },
-  sizeIndicator: {
+  sizeDot: {
     borderRadius: 50,
   },
-  uploadButton: {
-    marginBottom: 20,
+
+  // Divider between size and action buttons
+  toolDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: 'rgba(0,0,0,0.15)',
+    marginHorizontal: 4,
   },
+
+  // Undo / clear
+  actionButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    backgroundColor: colors.white,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  // ── Footer ──────────────────────────────────────────────────────────────────
   footer: {
     paddingHorizontal: 20,
     paddingBottom: 20,
   },
-}); 
+  savingContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 14,
+  },
+  savingText: {
+    fontSize: 15,
+    color: colors.primary,
+    fontWeight: '500',
+  },
+});

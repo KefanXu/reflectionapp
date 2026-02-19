@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -11,16 +11,25 @@ import {
   StatusBar as RNStatusBar,
   Alert,
   Modal,
+  ActivityIndicator,
+  Dimensions,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import Button from './components/Button';
 import TextInput from './components/TextInput';
+import LocalMediaViewer from './components/LocalMediaViewer';
 import colors from './constants/colors';
 import { useAuth } from './AuthContext';
 import { usePhase } from './PhaseContext';
 import PreferencesEditFlow from './PreferencesEditFlow';
 import { changePassword } from './utils/api';
+import { listAllLocalMedia, deleteLocalMedia, formatFileSize } from './utils/mediaStorage';
+
+const SCREEN_WIDTH = Dimensions.get('window').width;
+// 3-column grid inside scrollContent (pad 20*2=40) + section card (pad 20*2=40) + 2 gaps of 2px
+const GRID_GAP = 2;
+const CELL_SIZE = Math.floor((SCREEN_WIDTH - 80 - GRID_GAP * 2) / 3);
 
 export default function AccountSettingsScreen({ onBack }) {
   const { user } = useAuth();
@@ -31,8 +40,62 @@ export default function AccountSettingsScreen({ onBack }) {
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [isEditingPreferences, setIsEditingPreferences] = useState(false);
 
+  // Local media state
+  const [mediaFiles, setMediaFiles] = useState([]);
+  const [isLoadingMedia, setIsLoadingMedia] = useState(true);
+  const [selectedItem, setSelectedItem] = useState(null); // item open in full-screen viewer
+  const [deletingUri, setDeletingUri] = useState(null); // URI currently being deleted
+
   // Get user preferences from user object
   const preferences = user?.preferences || {};
+
+  const loadMedia = useCallback(async () => {
+    if (!user?.id) return;
+    setIsLoadingMedia(true);
+    try {
+      const files = await listAllLocalMedia(user.id);
+      setMediaFiles(files);
+    } catch (error) {
+      console.error('[AccountSettings] Error listing local media:', error);
+    } finally {
+      setIsLoadingMedia(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMedia();
+  }, [loadMedia, user?.id]);
+
+  const handleDeleteFromViewer = () => {
+    if (!selectedItem) return;
+    const item = selectedItem;
+    Alert.alert(
+      'Delete File',
+      `Delete this ${item.mediaType.toLowerCase()}? This cannot be undone.\n\nAny journal entry referencing this file will show a placeholder instead.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingUri(item.uri);
+            try {
+              await deleteLocalMedia(item.uri);
+              setMediaFiles(prev => prev.filter(f => f.uri !== item.uri));
+              setSelectedItem(null);
+            } catch (error) {
+              console.error('[AccountSettings] Error deleting media:', error);
+              Alert.alert('Error', 'Failed to delete the file. Please try again.');
+            } finally {
+              setDeletingUri(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const totalSize = mediaFiles.reduce((sum, f) => sum + f.size, 0);
 
   const handleUpdatePassword = async () => {
     // Validation
@@ -285,7 +348,113 @@ export default function AccountSettingsScreen({ onBack }) {
             />
           </View>
         </View>
+
+        {/* Local Media Storage Section */}
+        <View style={styles.section}>
+          <View style={styles.mediaSectionHeader}>
+            <Text style={styles.sectionTitle}>Local Media Storage</Text>
+            <TouchableOpacity onPress={loadMedia} style={styles.refreshButton}>
+              <Ionicons name="refresh-outline" size={20} color={colors.primary} />
+            </TouchableOpacity>
+          </View>
+
+          {isLoadingMedia ? (
+            <View style={styles.mediaLoadingContainer}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={styles.mediaLoadingText}>Scanning files…</Text>
+            </View>
+          ) : mediaFiles.length === 0 ? (
+            <View style={styles.mediaEmptyContainer}>
+              <Ionicons name="images-outline" size={40} color={colors.textTertiary} />
+              <Text style={styles.mediaEmptyTitle}>No media stored</Text>
+              <Text style={styles.mediaEmptyText}>
+                Photos, videos, and drawings from your journal entries will appear here.
+              </Text>
+            </View>
+          ) : (
+            <>
+              {/* Summary row */}
+              <View style={styles.mediaSummaryRow}>
+                <Text style={styles.mediaSummaryText}>
+                  {mediaFiles.length} file{mediaFiles.length !== 1 ? 's' : ''}
+                </Text>
+                <Text style={styles.mediaSummaryText}>{formatFileSize(totalSize)}</Text>
+              </View>
+
+              {/* 3-column grid – minimal tiles, tap to open full-screen viewer */}
+              <View style={styles.mediaGrid}>
+                {mediaFiles.map((item) => (
+                  <TouchableOpacity
+                    key={item.uri}
+                    style={[styles.mediaCell, { width: CELL_SIZE, height: CELL_SIZE }]}
+                    onPress={() => setSelectedItem(item)}
+                    activeOpacity={0.8}
+                  >
+                    <LocalMediaViewer
+                      mediaLink={item.uri}
+                      mediaType={item.mediaType}
+                      style={{ width: CELL_SIZE, height: CELL_SIZE }}
+                      imageStyle={{ width: CELL_SIZE, height: CELL_SIZE }}
+                    />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          )}
+        </View>
       </ScrollView>
+
+      {/* Full-screen media viewer */}
+      <Modal
+        visible={!!selectedItem}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setSelectedItem(null)}
+      >
+        <View style={styles.viewerOverlay}>
+          {/* Viewer header */}
+          <View style={styles.viewerHeader}>
+            <TouchableOpacity
+              style={styles.viewerHeaderButton}
+              onPress={() => setSelectedItem(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="close" size={24} color={colors.white} />
+            </TouchableOpacity>
+
+            <Text style={styles.viewerTypeLabel}>
+              {selectedItem?.mediaType === 'DRAWING' ? 'Drawing' :
+               selectedItem?.mediaType === 'VIDEO'   ? 'Video'   :
+               selectedItem?.mediaType === 'AUDIO'   ? 'Audio'   : 'Image'}
+            </Text>
+
+            {deletingUri === selectedItem?.uri ? (
+              <View style={styles.viewerHeaderButton}>
+                <ActivityIndicator size="small" color={colors.white} />
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={styles.viewerHeaderButton}
+                onPress={handleDeleteFromViewer}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="trash-outline" size={22} color={colors.white} />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Media content */}
+          {selectedItem && (
+            <LocalMediaViewer
+              mediaLink={selectedItem.uri}
+              mediaType={selectedItem.mediaType}
+              style={styles.viewerMedia}
+              imageStyle={styles.viewerMediaImage}
+              resizeMode="contain"
+            />
+          )}
+        </View>
+      </Modal>
 
       {/* Preferences Edit Modal */}
       <Modal
@@ -401,5 +570,105 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: colors.textPrimary,
+  },
+
+  // ── Local Media Storage ───────────────────────────────────────────────────
+  mediaSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 0,
+  },
+  refreshButton: {
+    padding: 4,
+    marginBottom: 24, // align with sectionTitle bottom margin
+  },
+  mediaLoadingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 24,
+    gap: 10,
+  },
+  mediaLoadingText: {
+    fontSize: 14,
+    color: colors.textTertiary,
+  },
+  mediaEmptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 32,
+    gap: 8,
+  },
+  mediaEmptyTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textPrimary,
+    marginTop: 8,
+  },
+  mediaEmptyText: {
+    fontSize: 13,
+    color: colors.textTertiary,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  mediaSummaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  mediaSummaryText: {
+    fontSize: 13,
+    color: colors.textTertiary,
+    fontWeight: '500',
+  },
+  mediaGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: GRID_GAP,
+  },
+  mediaCell: {
+    overflow: 'hidden',
+    borderRadius: 2,
+  },
+
+  // ── Full-screen viewer ────────────────────────────────────────────────────
+  viewerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.95)',
+    justifyContent: 'center',
+  },
+  viewerHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 56,
+    paddingBottom: 16,
+    zIndex: 10,
+  },
+  viewerHeaderButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewerTypeLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.white,
+  },
+  viewerMedia: {
+    width: '100%',
+    height: '70%',
+    borderRadius: 0,
+  },
+  viewerMediaImage: {
+    width: '100%',
+    height: '100%',
   },
 });

@@ -20,10 +20,15 @@ import DescriptionScreen from './DescriptionScreen';
 import DrawingScreen from './DrawingScreen';
 import Button from './components/Button';
 import ScreenHeader from './components/ScreenHeader';
+import LocalMediaViewer from './components/LocalMediaViewer';
 import colors from './constants/colors';
-import { createJournalWithMedia, updateJournalWithMedia, fetchActiveScale } from './utils/api';
+import { createJournalEntry, updateJournalEntry } from './utils/api';
+import { useAuth } from './AuthContext';
 
 export default function MoodDetailsScreen({ moodValue, activeScale, initialData, isEdit, journalId, onNext, onBack, onClose }) {
+  const { user } = useAuth();
+  const userId = user?.id;
+
   const [selectedOptions, setSelectedOptions] = useState({
     media: false,
     tags: false,
@@ -45,7 +50,6 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
     if (initialData) {
       console.log('Pre-populating mood details with initial data:', initialData);
 
-      // Set the data
       if (initialData.description) {
         setDescriptionData(initialData.description);
         setSelectedOptions(prev => ({ ...prev, description: true }));
@@ -57,11 +61,20 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
       }
 
       if (initialData.mediaLinks && initialData.mediaLinks.length > 0) {
-        setMediaData(initialData.mediaLinks);
-        setSelectedOptions(prev => ({ ...prev, media: true }));
-      }
+        // Separate drawing links from regular media links
+        const drawingLink = initialData.mediaLinks.find(m => m.mediaType === 'DRAWING');
+        const regularMedia = initialData.mediaLinks.find(m => m.mediaType !== 'DRAWING');
 
-      // Note: drawing data handling would go here if supported
+        if (regularMedia) {
+          setMediaData({ mediaLink: regularMedia.mediaLink, mediaType: regularMedia.mediaType });
+          setSelectedOptions(prev => ({ ...prev, media: true }));
+        }
+
+        if (drawingLink) {
+          setDrawingData({ mediaLink: drawingLink.mediaLink, mediaType: drawingLink.mediaType, hasContent: true });
+          setSelectedOptions(prev => ({ ...prev, drawing: true }));
+        }
+      }
     }
   }, [initialData]);
 
@@ -107,14 +120,24 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
     setIsSubmitting(true);
 
     try {
-      // Prepare journal data
+      // Build the mediaLinks array from local file paths
+      const mediaLinks = [];
+
+      if (mediaData?.mediaLink) {
+        mediaLinks.push({ mediaLink: mediaData.mediaLink, mediaType: mediaData.mediaType });
+      }
+
+      if (drawingData?.mediaLink) {
+        mediaLinks.push({ mediaLink: drawingData.mediaLink, mediaType: drawingData.mediaType });
+      }
+
+      // Prepare journal data as plain JSON – media is referenced by local path
       const journalData = {
-        reportingScaleId: activeScale._id,
+        reportingScaleId: (isEdit && initialData?.reportingScaleId?._id) || (isEdit && initialData?.reportingScaleId) || activeScale._id,
         reportedValue: moodValue,
-        journalDate: new Date().toISOString(),
+        journalDate: (isEdit && initialData?.journalDate) || new Date().toISOString(),
       };
 
-      // Add optional data if available
       if (descriptionData && descriptionData.trim() !== '') {
         journalData.description = descriptionData;
       }
@@ -123,24 +146,20 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         journalData.tags = tagData;
       }
 
-      if (mediaData && mediaData.length > 0) {
-        journalData.media = mediaData;
+      if (mediaLinks.length > 0) {
+        journalData.mediaLinks = mediaLinks;
       }
 
-      if (drawingData && drawingData.uploadedImage) {
-        journalData.drawing = drawingData;
-      }
-
-      console.log('Submitting journal:', journalData);
+      console.log('Submitting journal (JSON with local paths):', JSON.stringify(journalData, null, 2));
       console.log('isEdit:', isEdit, 'journalId:', journalId);
 
-      // Submit to API - use update if editing, create if new
+      // Submit to API using JSON (no FormData) – media stays on device
       let response;
       if (isEdit && journalId) {
-        response = await updateJournalWithMedia(journalId, journalData);
+        response = await updateJournalEntry(journalId, journalData);
         console.log('Journal updated successfully:', response);
       } else {
-        response = await createJournalWithMedia(journalData);
+        response = await createJournalEntry(journalData);
         console.log('Journal created successfully:', response);
       }
 
@@ -183,11 +202,11 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   };
 
   const handleMediaSelectionSave = (data) => {
-    setMediaData(data.media);
-    setSelectedOptions(prev => ({
-      ...prev,
-      media: true,
-    }));
+    // data is { mediaLink, mediaType } or null (user skipped)
+    if (data) {
+      setMediaData({ mediaLink: data.mediaLink, mediaType: data.mediaType });
+      setSelectedOptions(prev => ({ ...prev, media: true }));
+    }
     setShowMediaSelection(false);
   };
 
@@ -234,20 +253,24 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   };
 
   const handleDrawingSave = (data) => {
-    setDrawingData(data.drawing);
-    setSelectedOptions(prev => ({
-      ...prev,
-      drawing: true,
-    }));
+    // data.drawing is { mediaLink, mediaType, hasContent } or null
+    if (data.drawing) {
+      setDrawingData(data.drawing);
+      setSelectedOptions(prev => ({ ...prev, drawing: true }));
+    }
     setShowDrawing(false);
   };
 
   const renderOptionButton = (icon, text, option, isSelected) => {
+    // Only show a media thumbnail for the 'media' option; everything else gets a checkmark
+    const previewItem = option === 'media' ? mediaData : null;
+    const hasPreview = isSelected && previewItem?.mediaLink;
+
     return (
       <TouchableOpacity
         style={[
           styles.optionButton,
-          isSelected && styles.optionButtonSelected
+          isSelected && styles.optionButtonSelected,
         ]}
         onPress={() => handleOptionToggle(option)}
       >
@@ -262,14 +285,21 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         ]}>
           {text}
         </Text>
-        {isSelected && (
+        {hasPreview ? (
+          <LocalMediaViewer
+            mediaLink={previewItem.mediaLink}
+            mediaType={previewItem.mediaType}
+            style={styles.mediaThumbnail}
+            imageStyle={styles.mediaThumbnailImage}
+            compact
+          />
+        ) : isSelected ? (
           <Ionicons
             name="checkmark-circle"
-            size={28}
+            size={24}
             color="#10B981"
-            style={styles.checkmark}
           />
-        )}
+        ) : null}
       </TouchableOpacity>
     );
   };
@@ -282,10 +312,11 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   if (showDrawing) {
     return (
       <DrawingScreen
+        userId={userId}
         onSave={handleDrawingSave}
         onBack={handleDrawingBack}
         onClose={handleDrawingClose}
-        initialDrawing={drawingData?.uploadedImage || null}
+        initialDrawing={drawingData || null}
       />
     );
   }
@@ -318,6 +349,8 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   if (showMediaSelection) {
     return (
       <MediaSelectionScreen
+        initialMedia={mediaData}
+        userId={userId}
         onSave={handleMediaSelectionSave}
         onBack={handleMediaSelectionBack}
         onClose={handleMediaSelectionClose}
@@ -468,8 +501,15 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontWeight: '600',
   },
-  checkmark: {
-    marginLeft: 'auto',
+  mediaThumbnail: {
+    width: 44,
+    height: 44,
+    borderRadius: 6,
+  },
+  mediaThumbnailImage: {
+    width: 44,
+    height: 44,
+    borderRadius: 6,
   },
   footer: {
     backgroundColor: colors.backgroundMoodJournal,
