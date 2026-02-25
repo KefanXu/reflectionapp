@@ -14,7 +14,7 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.ducss.mobile-app"
+      "bundleIdentifier": "com.gatech.moodloop"
     },
     "android": {
       "adaptiveIcon": {
@@ -33,9 +33,16 @@
         {
           "icon": "./assets/notification-icon.png",
           "color": "#5B7FE8",
-          "sounds": ["./assets/notification-sound.wav"]
+          "sounds": [
+            "./assets/notification-sound.wav"
+          ]
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f2e2c241-b6ec-4d1d-bc0b-08503f298b15"
+      }
+    }
   }
 }
