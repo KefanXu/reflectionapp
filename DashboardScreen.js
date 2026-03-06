@@ -20,6 +20,7 @@ import { usePhase } from './PhaseContext';
 import MoodJournalScreen from './MoodJournalScreen';
 import MoodDetailsScreen from './MoodDetailsScreen';
 import SuccessScreen from './SuccessScreen';
+import JournalViewScreen from './JournalViewScreen';
 import WeeklyScaleReviewScreen from './WeeklyScaleReviewScreen';
 import WeeklyReviewQuestion1Screen from './WeeklyReviewQuestion1Screen';
 import WeeklyReviewQuestion2Screen from './WeeklyReviewQuestion2Screen';
@@ -46,6 +47,8 @@ export default function DashboardScreen() {
   const [showMoodJournal, setShowMoodJournal] = useState(false);
   const [showMoodDetails, setShowMoodDetails] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [showJournalView, setShowJournalView] = useState(false);
+  const [viewingJournal, setViewingJournal] = useState(null);
   const [showWeeklyReview, setShowWeeklyReview] = useState(false);
   const [showWeeklyQuestion1, setShowWeeklyQuestion1] = useState(false);
   const [showWeeklyQuestion2, setShowWeeklyQuestion2] = useState(false);
@@ -1090,6 +1093,96 @@ export default function DashboardScreen() {
     }
   };
 
+  const handleViewJournal = (entry) => {
+    console.log('View journal action:', entry);
+    setViewingJournal(entry);
+    setShowJournalView(true);
+  };
+
+  const handleCloseJournalView = () => {
+    setShowJournalView(false);
+    setViewingJournal(null);
+  };
+
+  const handleEditFromView = async (journalEntry) => {
+    console.log('Edit from view screen:', journalEntry);
+
+    // Close the view screen first
+    setShowJournalView(false);
+    setViewingJournal(null);
+
+    // Use the same edit logic as calendar edit
+    try {
+      console.log('Fetching full journal details for:', journalEntry._id);
+      const fullJournalData = await fetchJournalById(journalEntry._id);
+      console.log('Full journal data:', fullJournalData);
+
+      let journalScale;
+      let scaleId;
+
+      // Get the scale ID from the journal
+      if (fullJournalData.reportingScaleId && typeof fullJournalData.reportingScaleId === 'object') {
+        console.log('Scale already populated in journal');
+        journalScale = fullJournalData.reportingScaleId;
+      } else if (fullJournalData.reportingScaleId && typeof fullJournalData.reportingScaleId === 'string') {
+        scaleId = fullJournalData.reportingScaleId;
+        console.log('Fetching scale by ID:', scaleId);
+        journalScale = await fetchScaleById(scaleId);
+        console.log('Fetched scale:', journalScale);
+      } else {
+        console.error('No reportingScaleId found in journal');
+        Alert.alert(
+          'Error',
+          'Unable to load the scale used for this journal entry. Please try again or contact support.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      if (!journalScale) {
+        Alert.alert(
+          'Error',
+          'Failed to load the scale for this journal entry. Please try again.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      console.log('Using scale for editing:', {
+        min: journalScale.min,
+        max: journalScale.max,
+        interval: journalScale.interval,
+        reportedValue: fullJournalData.reportedValue
+      });
+
+      setActiveScale(journalScale);
+      setEditingJournalId(fullJournalData._id);
+      setEditingJournalData(fullJournalData);
+      setMoodValue(fullJournalData.reportedValue);
+      setShowMoodJournal(true);
+    } catch (error) {
+      console.error('Error loading journal details:', error);
+      Alert.alert(
+        'Error',
+        'Failed to load the journal details. Please try again.',
+        [{ text: 'OK' }]
+      );
+    }
+  };
+
+  // Show journal view screen if active
+  if (showJournalView && viewingJournal) {
+    return (
+      <JournalViewScreen
+        journalId={viewingJournal._id}
+        initialData={viewingJournal}
+        onBack={handleCloseJournalView}
+        onClose={handleCloseJournalView}
+        onEdit={handleEditFromView}
+      />
+    );
+  }
+
   // Show create scale screen if active
   if (showCreateScale) {
     return (
@@ -1391,6 +1484,7 @@ export default function DashboardScreen() {
             scaleReviews={scaleReviews}
             onMonthChange={handleCalendarMonthChange}
             onJournalAction={handleCalendarJournalAction}
+            onViewJournal={handleViewJournal}
             onScaleReviewAction={handleCalendarScaleReviewAction}
           />
         </View>

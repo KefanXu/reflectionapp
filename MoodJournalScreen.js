@@ -37,6 +37,7 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
   const [selectedValue, setSelectedValue] = useState(defaultValue);
   const [showManualModal, setShowManualModal] = useState(false);
   const [manualValue, setManualValue] = useState('');
+  const [isSliding, setIsSliding] = useState(false);
   const scrollViewRef = useRef(null);
 
   // Update selectedValue when initialValue or activeScale changes (when editing)
@@ -64,6 +65,16 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
   const handleSliderChange = (value) => {
     const roundedValue = Math.round(value / STEP) * STEP;
     setSelectedValue(roundedValue);
+  };
+
+  const handleSlidingStart = () => {
+    setIsSliding(true);
+  };
+
+  const handleSlidingComplete = (value) => {
+    const roundedValue = Math.round(value / STEP) * STEP;
+    setSelectedValue(roundedValue);
+    setIsSliding(false);
   };
 
   // Generate numbers based on interval
@@ -99,11 +110,11 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
         const targetOffset = index * ITEM_WIDTH;
         scrollViewRef.current.scrollTo({
           x: targetOffset,
-          animated: true,
+          animated: !isSliding, // Don't animate while actively sliding for smooth updates
         });
       }
     }
-  }, [selectedValue, numbers]);
+  }, [selectedValue, numbers, isSliding]);
 
   const handleManualSubmit = () => {
     const numValue = parseInt(manualValue);
@@ -171,8 +182,9 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
             maximumValue={MAX_VALUE}
             step={STEP}
             value={selectedValue}
+            onSlidingStart={handleSlidingStart}
             onValueChange={handleSliderChange}
-            onSlidingComplete={handleSliderChange}
+            onSlidingComplete={handleSlidingComplete}
             minimumTrackTintColor="#F59E0B"
             maximumTrackTintColor="#FDE8D0"
             thumbTintColor="#FFFFFF"

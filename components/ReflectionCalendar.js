@@ -27,6 +27,7 @@ export default function ReflectionCalendar({
   scaleReviews = [], // Array of scale review records from API
   onMonthChange, // Callback when month changes: (year, month) => void
   onJournalAction, // Callback when user wants to journal: (date, isEdit) => void
+  onViewJournal, // Callback when user wants to view journal details: (entry) => void
   onScaleReviewAction, // Callback when user wants to do scale review: (date, reviewData) => void
   readOnly = false, // Read-only mode for researcher/admin view
 }) {
@@ -496,7 +497,17 @@ export default function ReflectionCalendar({
                 {selectedDate && selectedDate.entries && selectedDate.entries.length > 0 ? (
                   <>
                     {selectedDate.entries.map((entry, index) => (
-                      <View key={entry._id} style={styles.entryCard}>
+                      <TouchableOpacity
+                        key={entry._id}
+                        style={styles.entryCard}
+                        onPress={() => {
+                          handleCloseTooltip();
+                          if (onViewJournal) {
+                            onViewJournal(entry);
+                          }
+                        }}
+                        activeOpacity={0.7}
+                      >
                         <View style={styles.entryCardLeft}>
                           <View style={styles.entryNumberBadge}>
                             <Text style={styles.entryNumberText}>{index + 1}</Text>
@@ -509,7 +520,8 @@ export default function ReflectionCalendar({
                         {!readOnly && (
                           <TouchableOpacity
                             style={styles.entryEditButton}
-                            onPress={() => {
+                            onPress={(e) => {
+                              e.stopPropagation();
                               handleCloseTooltip();
                               if (onJournalAction) {
                                 onJournalAction(selectedDate, true, entry);
@@ -519,7 +531,7 @@ export default function ReflectionCalendar({
                             <Feather name="edit-2" size={18} color={colors.primary} />
                           </TouchableOpacity>
                         )}
-                      </View>
+                      </TouchableOpacity>
                     ))}
                     {!readOnly && (
                       <Button

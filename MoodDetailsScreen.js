@@ -262,9 +262,10 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   };
 
   const renderOptionButton = (icon, text, option, isSelected) => {
-    // Only show a media thumbnail for the 'media' option; everything else gets a checkmark
+    // Show media thumbnail for 'media', tag names for 'tags', checkmark for others
     const previewItem = option === 'media' ? mediaData : null;
     const hasPreview = isSelected && previewItem?.mediaLink;
+    const hasTags = option === 'tags' && isSelected && tagData && tagData.length > 0;
 
     return (
       <TouchableOpacity
@@ -274,32 +275,46 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         ]}
         onPress={() => handleOptionToggle(option)}
       >
-        <Ionicons
-          name={icon}
-          size={20}
-          color={isSelected ? colors.primary : colors.textPrimary}
-        />
-        <Text style={[
-          styles.optionButtonText,
-          isSelected && styles.optionButtonTextSelected
-        ]}>
-          {text}
-        </Text>
-        {hasPreview ? (
-          <LocalMediaViewer
-            mediaLink={previewItem.mediaLink}
-            mediaType={previewItem.mediaType}
-            style={styles.mediaThumbnail}
-            imageStyle={styles.mediaThumbnailImage}
-            compact
-          />
-        ) : isSelected ? (
+        <View style={styles.optionButtonRow}>
           <Ionicons
-            name="checkmark-circle"
-            size={24}
-            color="#10B981"
+            name={icon}
+            size={20}
+            color={isSelected ? colors.primary : colors.textPrimary}
           />
-        ) : null}
+          <Text style={[
+            styles.optionButtonText,
+            isSelected && styles.optionButtonTextSelected
+          ]}>
+            {text}
+          </Text>
+          {hasPreview ? (
+            <LocalMediaViewer
+              mediaLink={previewItem.mediaLink}
+              mediaType={previewItem.mediaType}
+              style={styles.mediaThumbnail}
+              imageStyle={styles.mediaThumbnailImage}
+              compact
+            />
+          ) : !hasTags && isSelected ? (
+            <Ionicons
+              name="checkmark-circle"
+              size={24}
+              color="#10B981"
+            />
+          ) : null}
+        </View>
+        {hasTags && (
+          <View style={styles.tagPreviewContainer}>
+            {tagData.slice(0, 3).map((tag, index) => (
+              <View key={index} style={styles.tagPill}>
+                <Text style={styles.tagPillText}>{tag}</Text>
+              </View>
+            ))}
+            {tagData.length > 3 && (
+              <Text style={styles.moreTagsText}>+{tagData.length - 3}</Text>
+            )}
+          </View>
+        )}
       </TouchableOpacity>
     );
   };
@@ -475,8 +490,6 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   optionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
     paddingVertical: 18,
     paddingHorizontal: 20,
     backgroundColor: 'transparent',
@@ -484,6 +497,10 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: 'rgba(0, 0, 0, 0.2)',
     borderStyle: 'dashed',
+  },
+  optionButtonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   optionButtonSelected: {
     borderColor: colors.primary,
@@ -510,6 +527,30 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 6,
+  },
+  tagPreviewContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+    marginTop: 12,
+    marginLeft: 32,
+  },
+  tagPill: {
+    backgroundColor: colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  tagPillText: {
+    color: colors.white,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  moreTagsText: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '600',
   },
   footer: {
     backgroundColor: colors.backgroundMoodJournal,
