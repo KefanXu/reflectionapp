@@ -5,7 +5,7 @@ import apiCache, { CACHE_CONFIG, invalidateJournals, invalidateScales, invalidat
 // export const API_BASE_URL = 'http://192.168.2.15:8000/api';
 // export const API_BASE_URL = 'http://192.168.0.142:8000/api';
 // export const API_BASE_URL = 'http://192.168.29.194:8000/api';
-export const API_BASE_URL = 'http://app.moodloopapi.com';
+export const API_BASE_URL = 'https://app.moodloopapi.com/api';
 
 
 
