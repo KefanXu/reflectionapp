@@ -27,7 +27,7 @@
       <dict>
         <key>CFBundleURLSchemes</key>
         <array>
-          <string>com.ducss.mobile-app</string>
+          <string>com.gatech.moodloop</string>
         </array>
       </dict>
     </array>
