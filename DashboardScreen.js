@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -36,6 +36,7 @@ import ScaleTrendVisualization from './components/ScaleTrendVisualization';
 import NormalizedValueVisualization from './components/NormalizedValueVisualization';
 import ReflectionCalendar from './components/ReflectionCalendar';
 import Button from './components/Button';
+import DashboardOnboarding, { useDashboardOnboarding } from './components/DashboardOnboarding';
 import colors from './constants/colors';
 import calendarData from './data/calendarData.json';
 import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById, fetchAllJournalRecords, fetchScaleRecords, createScaleReview, updateScaleReview, fetchJournalById } from './utils/api';
@@ -44,6 +45,8 @@ import { requestNotificationPermissions, scheduleJournalReminders } from './util
 export default function DashboardScreen() {
   const { user, logout } = useAuth();
   const { isPhase2Enabled } = usePhase();
+  const { shouldShow: shouldShowOnboarding, isLoading: isLoadingOnboarding } = useDashboardOnboarding(user);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [showMoodJournal, setShowMoodJournal] = useState(false);
   const [showMoodDetails, setShowMoodDetails] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -92,6 +95,18 @@ export default function DashboardScreen() {
 
   // Calendar data from JSON file (no longer needed - using API data)
   // const completedDays = calendarData.completedDays;
+
+  // Show onboarding after data loads (only for first-time users who have completed main onboarding)
+  useEffect(() => {
+    if (!isLoadingOnboarding && shouldShowOnboarding && !isLoading && !isLoadingScale) {
+      // Delay slightly to ensure UI elements are mounted and measurable
+      const timer = setTimeout(() => {
+        console.log('[Dashboard] Showing dashboard onboarding for first-time user');
+        setShowOnboarding(true);
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [isLoadingOnboarding, shouldShowOnboarding, isLoading, isLoadingScale]);
 
   // Fetch journal records and scale reviews for current month
   useEffect(() => {
@@ -434,6 +449,13 @@ export default function DashboardScreen() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+
+  // Refs for onboarding spotlight
+  const fabRef = useRef(null);
+  const calendarRef = useRef(null);
+  const trendsRef = useRef(null);
+  const scalesRef = useRef(null);
+  const scrollViewRef = useRef(null);
 
   const handleSubmitMoodJournal = async (data) => {
     // Prevent double submission
@@ -1329,6 +1351,7 @@ export default function DashboardScreen() {
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
         <ScrollView
+          ref={scrollViewRef}
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
@@ -1448,7 +1471,7 @@ export default function DashboardScreen() {
         </View>
 
         {/* Journal Trends Section */}
-        <View style={[styles.section, styles.trendsSection]}>
+        <View ref={trendsRef} style={[styles.section, styles.trendsSection]}>
           <Text style={styles.sectionTitle}>Journal trends</Text>
 
           {isLoading ? (
@@ -1474,7 +1497,7 @@ export default function DashboardScreen() {
         </View>
 
         {/* Reflection Calendar Section */}
-        <View style={styles.section}>
+        <View ref={calendarRef} style={styles.section}>
           {console.log('[Dashboard] Rendering calendar with allJournalRecords:', allJournalRecords.length, 'records')}
           {console.log('[Dashboard] Sample allJournalRecord:', allJournalRecords[0])}
           <ReflectionCalendar
@@ -1490,7 +1513,7 @@ export default function DashboardScreen() {
         </View>
 
         {/* Your Reflection Scale Section */}
-        <View style={styles.section}>
+        <View ref={scalesRef} style={styles.section}>
           <Text style={styles.sectionTitle}>Your reflection scale</Text>
 
           {isLoadingScale ? (
@@ -1557,6 +1580,7 @@ export default function DashboardScreen() {
 
         {/* Floating Action Button */}
         <TouchableOpacity
+          ref={fabRef}
           style={styles.fab}
           onPress={() => {
             setEditingJournalId(null);
@@ -1568,6 +1592,19 @@ export default function DashboardScreen() {
           <Ionicons name="add" size={28} color={colors.white} />
         </TouchableOpacity>
       </View>
+
+      {/* Dashboard Onboarding */}
+      <DashboardOnboarding
+        visible={showOnboarding}
+        onComplete={() => setShowOnboarding(false)}
+        refs={{
+          fabRef,
+          calendarRef,
+          trendsRef,
+          scalesRef,
+        }}
+        scrollViewRef={scrollViewRef}
+      />
 
       {/* Account Settings Modal */}
       <Modal
