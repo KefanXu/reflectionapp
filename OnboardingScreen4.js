@@ -15,7 +15,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useOnboarding } from './OnboardingContext';
-import { createScale } from './utils/api';
+import { createScale, updateActiveScale } from './utils/api';
 import Logo from './components/Logo';
 import Button from './components/Button';
 import colors from './constants/colors';
@@ -40,11 +40,18 @@ export default function OnboardingScreen4({ onNext, onBack, useApi = false }) {
       });
 
       // Create the scale first
-      await createScale({
+      const newScale = await createScale({
         min: scaleConfig.minimum,
         max: scaleConfig.maximum,
         interval: scaleConfig.interval,
       });
+
+      console.log('Scale created successfully:', newScale);
+
+      // Set it as the active scale
+      await updateActiveScale(newScale._id);
+
+      console.log('Scale set as active');
 
       // Then proceed to next screen (which will trigger completeOnboarding)
       onNext();

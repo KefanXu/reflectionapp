@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Configure notification behavior
 Notifications.setNotificationHandler({
@@ -56,8 +57,17 @@ export const requestNotificationPermissions = async () => {
  */
 export const scheduleJournalReminders = async (preferences) => {
   try {
-    // Cancel all existing notifications first
-    await Notifications.cancelAllScheduledNotificationsAsync();
+    // Cancel only journal reminder notifications (not reflection day reminders)
+    const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
+    const journalReminderNotifications = allNotifications.filter(
+      notification => notification.content?.data?.type === 'journal-reminder'
+    );
+
+    for (const notification of journalReminderNotifications) {
+      await Notifications.cancelScheduledNotificationAsync(notification.identifier);
+    }
+
+    console.log(`[Notifications] Cancelled ${journalReminderNotifications.length} existing journal reminder notifications`);
 
     if (!preferences || !preferences.reminderTime) {
       console.log('No reminder time set, skipping notification scheduling');
@@ -112,7 +122,7 @@ export const scheduleJournalReminders = async (preferences) => {
 
       await Notifications.scheduleNotificationAsync({
         content: {
-          title: 'Time to reflect 🌟',
+          title: 'Time to journal 🌟',
           body: 'Record your mood and thoughts for today',
           sound: 'default',
           data: { type: 'journal-reminder' },
@@ -139,7 +149,7 @@ export const scheduleJournalReminders = async (preferences) => {
 
         await Notifications.scheduleNotificationAsync({
           content: {
-            title: 'Time for your second reflection 🌟',
+            title: 'Time for your second journal entry 🌟',
             body: 'Check in with yourself and record your mood',
             sound: 'default',
             data: { type: 'journal-reminder' },
@@ -152,8 +162,8 @@ export const scheduleJournalReminders = async (preferences) => {
     }
 
     // Log all scheduled notifications for debugging
-    const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
-    console.log(`Total scheduled notifications: ${allNotifications.length}`);
+    const updatedNotifications = await Notifications.getAllScheduledNotificationsAsync();
+    console.log(`Total scheduled notifications: ${updatedNotifications.length}`);
   } catch (error) {
     console.error('Error scheduling notifications:', error);
   }
@@ -172,6 +182,66 @@ export const cancelAllNotifications = async () => {
 };
 
 /**
+ * Clean up duplicate or buggy notifications (call this once on app startup)
+ * Only cleans up if there are too many notifications or delivered ones
+ * Does NOT cancel properly scheduled future notifications
+ */
+export const cleanupNotifications = async () => {
+  try {
+    // Dismiss any delivered reflection day notifications from notification center
+    // These are the ones that already fired and are causing the problem
+    const deliveredNotifications = await Notifications.getPresentedNotificationsAsync();
+    console.log(`[Cleanup] Found ${deliveredNotifications.length} delivered notifications in notification center`);
+
+    const deliveredReflectionNotifs = deliveredNotifications.filter(
+      notif => notif.request?.content?.data?.type === 'reflection-day-reminder'
+    );
+
+    if (deliveredReflectionNotifs.length > 0) {
+      console.log(`[Cleanup] Dismissing ${deliveredReflectionNotifs.length} delivered reflection day notifications`);
+      await Promise.all(
+        deliveredReflectionNotifs.map(notif =>
+          Notifications.dismissNotificationAsync(notif.request.identifier)
+        )
+      );
+      console.log('[Cleanup] Dismissed all delivered reflection day notifications');
+    }
+
+    // Check scheduled notifications - only clean up if there are MORE than 4
+    const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
+    console.log(`[Cleanup] Found ${allNotifications.length} total scheduled notifications`);
+
+    const reflectionDayNotifications = allNotifications.filter(
+      notification => notification.content?.data?.type === 'reflection-day-reminder'
+    );
+
+    console.log(`[Cleanup] Found ${reflectionDayNotifications.length} reflection day notifications`);
+
+    // Only cancel if there are MORE than 4 (indicating duplicates)
+    if (reflectionDayNotifications.length > 4) {
+      console.log('[Cleanup] Too many reflection day notifications - cancelling all to reschedule');
+
+      await Promise.all(
+        reflectionDayNotifications.map(notification =>
+          Notifications.cancelScheduledNotificationAsync(notification.identifier)
+        )
+      );
+
+      console.log('[Cleanup] Cancelled excess notifications');
+
+      // Clear the scheduling metadata so they can be rescheduled
+      await AsyncStorage.removeItem(LAST_SCHEDULED_KEY);
+      await AsyncStorage.removeItem(LAST_REMINDER_TIME_KEY);
+      console.log('[Cleanup] Cleared scheduling metadata to allow rescheduling');
+    } else if (reflectionDayNotifications.length > 0) {
+      console.log('[Cleanup] Reflection day notification count looks normal (0-4), leaving them scheduled');
+    }
+  } catch (error) {
+    console.error('[Cleanup] Error during notification cleanup:', error);
+  }
+};
+
+/**
  * Get all scheduled notifications (for debugging)
  */
 export const getScheduledNotifications = async () => {
@@ -186,6 +256,42 @@ export const getScheduledNotifications = async () => {
 };
 
 /**
+ * Debug helper - logs all scheduled AND delivered notifications with details
+ */
+export const debugScheduledNotifications = async () => {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  const delivered = await Notifications.getPresentedNotificationsAsync();
+
+  console.log('=== ALL SCHEDULED NOTIFICATIONS ===');
+  console.log('Total scheduled:', scheduled.length);
+  console.log('Total delivered (in notification center):', delivered.length);
+
+  if (scheduled.length > 0) {
+    console.log('\n--- SCHEDULED ---');
+    scheduled.forEach((notif, index) => {
+      const triggerDate = notif.trigger?.date ? new Date(notif.trigger.date) : null;
+      console.log(`\n[${index + 1}] ${notif.content?.title}`);
+      console.log('  ID:', notif.identifier);
+      console.log('  Type:', notif.content?.data?.type);
+      console.log('  Trigger:', triggerDate ? triggerDate.toISOString() : 'N/A');
+      console.log('  Is Future:', triggerDate ? (triggerDate > new Date()) : 'N/A');
+    });
+  }
+
+  if (delivered.length > 0) {
+    console.log('\n--- DELIVERED (IN NOTIFICATION CENTER) ---');
+    delivered.forEach((notif, index) => {
+      console.log(`\n[${index + 1}] ${notif.request?.content?.title}`);
+      console.log('  ID:', notif.request?.identifier);
+      console.log('  Type:', notif.request?.content?.data?.type);
+      console.log('  Date:', notif.date);
+    });
+  }
+
+  return { scheduled, delivered };
+};
+
+/**
  * Handle notification responses (when user taps on a notification)
  */
 export const addNotificationResponseListener = (callback) => {
@@ -197,4 +303,186 @@ export const addNotificationResponseListener = (callback) => {
  */
 export const addNotificationReceivedListener = (callback) => {
   return Notifications.addNotificationReceivedListener(callback);
+};
+
+/**
+ * Schedule reflection day reminders based on user's first journal entry
+ * Reflection days occur every 7 days starting on the 7th day (6 days after the first journal entry)
+ * Only schedules the next 4 reflection days (1 month ahead) to avoid notification spam
+ * @param {array} allJournalRecords - All journal records to determine first entry date
+ * @param {object} reminderTime - {hour, minute} for when to send the notification
+ */
+let isSchedulingReflectionDays = false;
+const LAST_SCHEDULED_KEY = '@reflection_notifications_last_scheduled';
+const LAST_REMINDER_TIME_KEY = '@reflection_notifications_reminder_time';
+
+export const scheduleReflectionDayReminders = async (allJournalRecords, reminderTime) => {
+  // Prevent multiple simultaneous calls
+  if (isSchedulingReflectionDays) {
+    console.log('[Notifications] Already scheduling reflection days, skipping duplicate call');
+    return;
+  }
+
+  isSchedulingReflectionDays = true;
+
+  try {
+    // First, dismiss any already-delivered reflection day notifications from notification center
+    const deliveredNotifications = await Notifications.getPresentedNotificationsAsync();
+    const deliveredReflectionNotifs = deliveredNotifications.filter(
+      notif => notif.request?.content?.data?.type === 'reflection-day-reminder'
+    );
+
+    if (deliveredReflectionNotifs.length > 0) {
+      console.log(`[Notifications] Dismissing ${deliveredReflectionNotifs.length} delivered reflection day notifications from notification center`);
+      await Promise.all(
+        deliveredReflectionNotifs.map(notif =>
+          Notifications.dismissNotificationAsync(notif.request.identifier)
+        )
+      );
+    }
+
+    // Check when we last scheduled and if reminder time changed
+    const lastScheduledStr = await AsyncStorage.getItem(LAST_SCHEDULED_KEY);
+    const lastReminderTimeStr = await AsyncStorage.getItem(LAST_REMINDER_TIME_KEY);
+    const currentReminderTimeStr = `${reminderTime.hour}:${reminderTime.minute}`;
+
+    const now = new Date();
+    const lastScheduled = lastScheduledStr ? new Date(lastScheduledStr) : null;
+    const daysSinceLastScheduled = lastScheduled ? (now - lastScheduled) / (1000 * 60 * 60 * 24) : 999;
+
+    console.log(`[Notifications] Last scheduled: ${lastScheduled ? lastScheduled.toISOString() : 'never'}`);
+    console.log(`[Notifications] Days since last scheduled: ${daysSinceLastScheduled.toFixed(1)}`);
+    console.log(`[Notifications] Last reminder time: ${lastReminderTimeStr || 'never'}`);
+    console.log(`[Notifications] Current reminder time: ${currentReminderTimeStr}`);
+
+    // Only reschedule if:
+    // 1. Never scheduled before, OR
+    // 2. Reminder time changed, OR
+    // 3. It's been more than 7 days (to refresh the rolling 4-week window)
+    const reminderTimeChanged = lastReminderTimeStr !== currentReminderTimeStr;
+    const needsRefresh = daysSinceLastScheduled > 7;
+
+    if (!reminderTimeChanged && !needsRefresh && lastScheduled) {
+      console.log('[Notifications] Reflection day notifications already scheduled recently, skipping');
+      return;
+    }
+
+    if (reminderTimeChanged) {
+      console.log('[Notifications] Reminder time changed - rescheduling');
+    } else if (needsRefresh) {
+      console.log('[Notifications] Been more than 7 days - refreshing notifications');
+    } else {
+      console.log('[Notifications] First time scheduling');
+    }
+
+    // Cancel all existing reflection day notifications before rescheduling
+    const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
+    const reflectionDayNotifications = allNotifications.filter(
+      notification => notification.content?.data?.type === 'reflection-day-reminder'
+    );
+
+    console.log(`[Notifications] Found ${reflectionDayNotifications.length} existing reflection day notifications`);
+
+    if (reflectionDayNotifications.length > 0) {
+      await Promise.all(
+        reflectionDayNotifications.map(notification =>
+          Notifications.cancelScheduledNotificationAsync(notification.identifier)
+        )
+      );
+      console.log(`[Notifications] Cancelled ${reflectionDayNotifications.length} existing reflection day notifications`);
+    }
+
+    if (!allJournalRecords || allJournalRecords.length === 0) {
+      console.log('[Notifications] No journal records found, cannot schedule reflection day reminders');
+      return;
+    }
+
+    if (!reminderTime || reminderTime.hour === undefined || reminderTime.minute === undefined) {
+      console.log('[Notifications] No reminder time set, cannot schedule reflection day reminders');
+      return;
+    }
+
+    // Find the first journal entry
+    const sortedJournals = [...allJournalRecords].sort((a, b) => {
+      const dateA = new Date(a.journalDate);
+      const dateB = new Date(b.journalDate);
+      return dateA - dateB;
+    });
+
+    const firstJournalDateString = sortedJournals[0].journalDate;
+    const firstJournalDate = new Date(firstJournalDateString);
+
+    if (isNaN(firstJournalDate.getTime())) {
+      console.error('[Notifications] Invalid first journal date:', firstJournalDateString);
+      return;
+    }
+
+    console.log('[Notifications] First journal entry date:', firstJournalDate.toISOString());
+
+    // Calculate the first reflection day (on the 7th day, which is 6 days after first journal entry)
+    const firstReflectionDate = new Date(firstJournalDate);
+    firstReflectionDate.setDate(firstReflectionDate.getDate() + 6);
+    firstReflectionDate.setHours(0, 0, 0, 0);
+
+    // Get current time with a proper buffer - never schedule for today
+    // Use a fresh "now" to account for async operations above
+    const currentTime = new Date();
+    const minimumScheduleDate = new Date(currentTime);
+    // Add 1 day buffer to ensure we never schedule something for today that might fire immediately
+    minimumScheduleDate.setDate(minimumScheduleDate.getDate() + 1);
+    minimumScheduleDate.setHours(0, 0, 0, 0);
+
+    console.log('[Notifications] Current time:', currentTime.toISOString());
+    console.log('[Notifications] Minimum schedule date (tomorrow at midnight):', minimumScheduleDate.toISOString());
+
+    let scheduledCount = 0;
+    const maxNotifications = 4; // Only schedule next 4 reflection days (1 month ahead)
+    const scheduledDates = [];
+
+    // Find the next reflection days to schedule
+    for (let i = 0; i < 52 && scheduledCount < maxNotifications; i++) {
+      // Calculate reflection date properly by adding days to the first reflection date
+      const reflectionDate = new Date(firstReflectionDate.getTime());
+      reflectionDate.setDate(reflectionDate.getDate() + (i * 7));
+      reflectionDate.setHours(reminderTime.hour, reminderTime.minute, 0, 0);
+
+      const daysDiff = (reflectionDate - currentTime) / (1000 * 60 * 60 * 24);
+
+      // Only schedule if it's at least tomorrow (never schedule for today or past)
+      if (reflectionDate.getTime() >= minimumScheduleDate.getTime()) {
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Reflection Day! 🌟',
+            body: 'Today is your reflection day. Take time to review your progress.',
+            sound: 'default',
+            data: {
+              type: 'reflection-day-reminder',
+              reflectionDate: reflectionDate.toISOString(),
+            },
+          },
+          trigger: {
+            date: reflectionDate,
+            channelId: Platform.OS === 'android' ? 'journal-reminders' : undefined,
+          },
+        });
+
+        console.log(`[Notifications] ✓ Scheduled #${scheduledCount + 1} for ${reflectionDate.toLocaleDateString()} at ${reflectionDate.toLocaleTimeString()} (${daysDiff.toFixed(1)} days from now)`);
+        scheduledDates.push(reflectionDate.toISOString());
+        scheduledCount++;
+      } else {
+        console.log(`[Notifications] ✗ Skipped ${reflectionDate.toLocaleDateString()} - too close to now (${daysDiff.toFixed(1)} days)`);
+      }
+    }
+
+    console.log(`[Notifications] Successfully scheduled ${scheduledCount} reflection day reminders:`, scheduledDates);
+
+    // Save the scheduling timestamp and reminder time
+    await AsyncStorage.setItem(LAST_SCHEDULED_KEY, new Date().toISOString());
+    await AsyncStorage.setItem(LAST_REMINDER_TIME_KEY, `${reminderTime.hour}:${reminderTime.minute}`);
+    console.log('[Notifications] Saved scheduling metadata to prevent duplicate scheduling');
+  } catch (error) {
+    console.error('[Notifications] Error scheduling reflection day reminders:', error);
+  } finally {
+    isSchedulingReflectionDays = false;
+  }
 };

@@ -16,7 +16,6 @@ const CheckIcon = ({ color = '#111827' }) => (
 
 export default function CalendarDay({
   isCompleted,
-  isReflectionDay,
   isReviewDay,
   isReviewCompleted,
   isCurrentMonth,
@@ -107,9 +106,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   dayCircle: {
-    width: '85%', // 85% of the container to add spacing between circles
-    aspectRatio: 1, // This ensures perfect circles (height = width)
-    borderRadius: 999, // Large number to ensure full circle
+    width: '85%', // 85% of the container to add spacing between rectangles
+    aspectRatio: 1, // This ensures perfect squares (height = width)
+    borderRadius: 8, // Rounded corners for rounded rectangle
     alignItems: 'center',
     justifyContent: 'center',
   },

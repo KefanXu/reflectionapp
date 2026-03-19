@@ -57,11 +57,22 @@ const NormalizedValueVisualization = ({ data, maxItems = 7 }) => {
 
   const renderBarItem = (item, index) => {
     const barHeight = calculateBarHeight(item.min, item.max, item.reportedValue);
+    // Position pill 4px above the top of the bar
+    // The bar sits at the bottom and has height barHeight
+    // So to be 4px above it, the pill should be at bottom: barHeight + 4
+    const pillBottom = barHeight + 4;
 
     return (
       <View key={item.id} style={[styles.itemContainer, { marginLeft: index === 0 ? 5 : ITEM_SPACING, minWidth: 30 }]}>
-        {/* Bar container */}
+        {/* Bar container with pill inside */}
         <View style={[styles.barContainer, { height: MAX_BAR_HEIGHT }]}>
+          {/* Value pill above the bar */}
+          <View style={[styles.valuePill, { position: 'absolute', bottom: pillBottom }]}>
+            <Text style={styles.valueLabel} numberOfLines={1}>
+              {item.reportedValue}
+            </Text>
+          </View>
+
           <View
             style={[
               styles.bar,
@@ -106,23 +117,25 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   visualizationWrapper: {
-    backgroundColor: colors.trendVisualizationBackground,
-    borderRadius: 8,
-    paddingTop: 20,
-    paddingBottom: 16,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 12,
+    paddingVertical: 16,
     paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   scrollContent: {
-    paddingHorizontal: 10,
-    alignItems: 'flex-end',
+    paddingHorizontal: 8,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   itemContainer: {
     alignItems: 'center',
     justifyContent: 'flex-end',
-    height: 120,
+    height: 140,
   },
   barContainer: {
+    position: 'relative',
     alignItems: 'center',
     justifyContent: 'flex-end',
     marginBottom: 8,
@@ -130,6 +143,23 @@ const styles = StyleSheet.create({
   bar: {
     backgroundColor: colors.primary,
     borderRadius: 4,
+  },
+  valuePill: {
+    backgroundColor: colors.white,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    minWidth: 24,
+  },
+  valueLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+    textAlign: 'center',
   },
   dateLabelContainer: {
     height: 24,

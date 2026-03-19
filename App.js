@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Alert } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './AuthContext';
 import { OnboardingProvider, useOnboarding } from './OnboardingContext';
 import { PhaseProvider } from './PhaseContext';
@@ -76,14 +77,16 @@ function AppContent() {
 
 export default function App() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <AuthProvider>
-        <OnboardingProvider>
-          <PhaseProvider>
-            <AppContent />
-          </PhaseProvider>
-        </OnboardingProvider>
-      </AuthProvider>
-    </GestureHandlerRootView>
+    <SafeAreaProvider>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <AuthProvider>
+          <OnboardingProvider>
+            <PhaseProvider>
+              <AppContent />
+            </PhaseProvider>
+          </OnboardingProvider>
+        </AuthProvider>
+      </GestureHandlerRootView>
+    </SafeAreaProvider>
   );
 }

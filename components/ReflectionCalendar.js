@@ -12,7 +12,7 @@ const CheckIcon = ({ color = '#111827', size = 16 }) => (
     <Path
       d="M18.3333 5.5L8.24996 15.5833L3.66663 11"
       stroke={color}
-      strokeWidth="2"
+      strokeWidth="3"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
@@ -112,29 +112,29 @@ export default function ReflectionCalendar({
       console.log('[ReviewDays] Sorting', allJournalRecords.length, 'journal records');
 
       const sortedJournals = [...allJournalRecords].sort((a, b) => {
-        const dateA = new Date(a.created || a.createdAt);
-        const dateB = new Date(b.created || b.createdAt);
+        const dateA = new Date(a.journalDate);
+        const dateB = new Date(b.journalDate);
         console.log('[ReviewDays] Comparing dates:', dateA, dateB);
         return dateA - dateB;
       });
 
       console.log('[ReviewDays] First journal record:', sortedJournals[0]);
 
-      const firstJournalCreatedAt = sortedJournals[0].created || sortedJournals[0].createdAt;
-      console.log('[ReviewDays] First journal created/createdAt string:', firstJournalCreatedAt);
+      const firstJournalDateString = sortedJournals[0].journalDate;
+      console.log('[ReviewDays] First journal journalDate string:', firstJournalDateString);
 
-      const firstJournalDate = new Date(firstJournalCreatedAt);
+      const firstJournalDate = new Date(firstJournalDateString);
       console.log('[ReviewDays] First journal Date object:', firstJournalDate);
       console.log('[ReviewDays] First journal date valid?', !isNaN(firstJournalDate.getTime()));
 
       if (isNaN(firstJournalDate.getTime())) {
-        console.error('[ReviewDays] Invalid date from created/createdAt:', firstJournalCreatedAt);
+        console.error('[ReviewDays] Invalid date from journalDate:', firstJournalDateString);
         return [];
       }
 
       console.log('[ReviewDays] First journal entry date:', firstJournalDate.toISOString());
 
-      // Calculate review days: every 7 days starting 7 days AFTER first journal date
+      // Calculate review days: every 7 days starting on the 7th day (6 days AFTER first journal date)
       const reviewDays = [];
       const monthStart = new Date(displayedYear, displayedMonth, 1);
       const monthEnd = new Date(displayedYear, displayedMonth + 1, 0);
@@ -146,8 +146,8 @@ export default function ReflectionCalendar({
       const monthStartTime = monthStart.getTime();
       const dayInMs = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
 
-      // First review is 7 days after the first journal
-      const firstReviewTime = firstJournalTime + dayInMs;
+      // First review is on the 7th day (6 days after the first journal)
+      const firstReviewTime = firstJournalTime + (6 * 24 * 60 * 60 * 1000);
 
       console.log('[ReviewDays] Timestamps - firstJournal:', firstJournalTime, 'firstReview:', firstReviewTime, 'monthStart:', monthStartTime);
 
@@ -244,8 +244,8 @@ export default function ReflectionCalendar({
     // Check if this date is in the past
     const isPast = cellDate < today && !isToday;
 
-    // Every circle gets a date assigned
-    const isReflectionDay = columnIndex === 6; // Saturday (end of week)
+    // Reflection days are no longer hardcoded to Saturday - they're calculated dynamically
+    // based on when the user started journaling (handled by isReviewDay below)
 
     // Only mark as completed if it's in the displayed month (not overflow days)
     const isCompleted = isCurrentMonth && (isPast || isToday) && completedDaysForMonth.includes(cellDayOfMonth);
@@ -262,7 +262,6 @@ export default function ReflectionCalendar({
       year: cellYear,
       position: i,
       isCompleted,
-      isReflectionDay,
       isReviewDay,
       isReviewCompleted,
       isCurrentMonth,
@@ -295,7 +294,6 @@ export default function ReflectionCalendar({
       month: dayData.month,
       year: dayData.year,
       isCompleted: dayData.isCompleted,
-      isReflectionDay: dayData.isReflectionDay,
       entries: entriesForDate,
     });
   };
@@ -364,17 +362,258 @@ export default function ReflectionCalendar({
     journalRecordsCount: journalRecords.length
   });
 
-  // Calculate days until next reflection (next Saturday)
-  const todayPosition = calendarDays.findIndex(day => day && day.isToday);
-  const todayColumn = todayPosition >= 0 ? todayPosition % 7 : today.getDay();
-  const daysUntilReflection = (6 - todayColumn + 7) % 7 || 7; // Days until Saturday
+  // Calculate days until next reflection (always based on today, not displayed month)
+  const calculateDaysUntilReflection = () => {
+    if (!allJournalRecords || allJournalRecords.length === 0) {
+      // No journal records yet, so no reflection days scheduled
+      return null;
+    }
 
-  // Calculate progress percentage for the progress bar
-  const daysSinceLastReflection = todayColumn === 6 ? 7 : todayColumn;
-  const progressPercentage = (daysSinceLastReflection / 7) * 100;
+    try {
+      const sortedJournals = [...allJournalRecords].sort((a, b) => {
+        const dateA = new Date(a.journalDate);
+        const dateB = new Date(b.journalDate);
+        return dateA - dateB;
+      });
+
+      const firstJournalDate = new Date(sortedJournals[0].journalDate);
+      // Normalize to UTC midnight to avoid timezone issues
+      const firstJournalUTC = Date.UTC(
+        firstJournalDate.getFullYear(),
+        firstJournalDate.getMonth(),
+        firstJournalDate.getDate()
+      );
+
+      if (isNaN(firstJournalDate.getTime())) return null;
+
+      const todayStart = new Date(today);
+      // Normalize to UTC midnight to avoid timezone issues
+      const todayUTC = Date.UTC(
+        todayStart.getFullYear(),
+        todayStart.getMonth(),
+        todayStart.getDate()
+      );
+
+      console.log('[DaysUntilReflection] First journal:', firstJournalDate.toDateString(), firstJournalDate.toISOString());
+      console.log('[DaysUntilReflection] Today:', todayStart.toDateString(), todayStart.toISOString());
+
+      // Calculate days since first journal using UTC timestamps to avoid DST issues
+      const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+
+      console.log('[DaysUntilReflection] Days since first journal:', daysSinceFirst);
+      console.log('[DaysUntilReflection] Milliseconds difference:', todayUTC - firstJournalUTC);
+      console.log('[DaysUntilReflection] Exact days:', (todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+
+      // First reflection is on day 6 (6 days after first journal)
+      // Then every 7 days after that
+      // So reflection days are: 6, 13, 20, 27, 34, 41, 48, 55, 62...
+      // Formula: day 6 + (n * 7) where n = 0, 1, 2, 3...
+
+      // Calculate which day in the cycle pattern we're at
+      // If daysSinceFirst % 7 === 6, then it's a reflection day
+      const dayInPattern = daysSinceFirst % 7;
+
+      console.log('[DaysUntilReflection] Day in pattern (0-6):', dayInPattern);
+
+      let daysUntilNext;
+
+      if (daysSinceFirst < 6) {
+        // Haven't reached first reflection yet
+        daysUntilNext = 6 - daysSinceFirst;
+      } else if (dayInPattern === 6) {
+        // Today IS a reflection day (day 6, 13, 20, 27, 34...)
+        daysUntilNext = 0;
+      } else if (dayInPattern < 6) {
+        // We're before the reflection day in this week cycle
+        daysUntilNext = 6 - dayInPattern;
+      } else {
+        // dayInPattern is 0-5 (we're past this week's reflection, next one is in a new cycle)
+        // This actually can't happen since dayInPattern is 0-6 and we check === 6 above
+        // But if dayInPattern is 0, we're 1 day after reflection
+        daysUntilNext = 6 - dayInPattern;
+      }
+
+      console.log('[DaysUntilReflection] Days until next reflection:', daysUntilNext);
+
+      return daysUntilNext;
+    } catch (error) {
+      console.error('[ReflectionCalendar] Error calculating next reflection day:', error);
+      return null;
+    }
+  };
+
+  const daysUntilReflection = calculateDaysUntilReflection();
+
+  // Calculate which days in the current cycle have been completed
+  const calculateCycleDaysStatus = () => {
+    if (!allJournalRecords || allJournalRecords.length === 0) {
+      return Array(7).fill(false);
+    }
+
+    try {
+      // Find first journal date
+      const sortedJournals = [...allJournalRecords].sort((a, b) => {
+        return new Date(a.journalDate) - new Date(b.journalDate);
+      });
+
+      const firstJournalDate = new Date(sortedJournals[0].journalDate);
+      const firstJournalUTC = Date.UTC(
+        firstJournalDate.getFullYear(),
+        firstJournalDate.getMonth(),
+        firstJournalDate.getDate()
+      );
+
+      const todayStart = new Date(today);
+      const todayUTC = Date.UTC(
+        todayStart.getFullYear(),
+        todayStart.getMonth(),
+        todayStart.getDate()
+      );
+
+      console.log('[CycleDays] First journal:', firstJournalDate.toDateString());
+      console.log('[CycleDays] Today:', todayStart.toDateString());
+
+      // Calculate days since first journal using UTC to avoid DST issues
+      const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+
+      console.log('[CycleDays] Days since first journal:', daysSinceFirst);
+
+      // First reflection is on day 6 (6 days after first journal)
+      // Cycles work like this:
+      // Cycle 1: days 0-6 (reflection on day 6)
+      // Cycle 2: days 7-13 (reflection on day 13)
+      // Cycle 3: days 14-20 (reflection on day 20)
+      // Pattern: reflection days are at positions 6, 13, 20, 27, 34, 41, 48, 55, 62...
+      // All follow the pattern: daysSinceFirst % 7 === 6
+
+      const dayInPattern = daysSinceFirst % 7;
+      console.log('[CycleDays] Day in pattern (0-6):', dayInPattern);
+
+      // Calculate the start of the current cycle
+      // The cycle containing today started (dayInPattern) days ago
+      const currentCycleStartDate = new Date(todayStart);
+      currentCycleStartDate.setDate(todayStart.getDate() - dayInPattern);
+
+      console.log('[CycleDays] Current cycle starts:', currentCycleStartDate.toDateString());
+      console.log('[CycleDays] Today is day', dayInPattern + 1, 'of 7 in this cycle (0-6, where 6 is reflection day)');
+
+      // Check which days in the current cycle have journal entries
+      const cycleDaysStatus = Array(7).fill(false);
+
+      for (let i = 0; i < 7; i++) {
+        const cycleDay = new Date(currentCycleStartDate);
+        cycleDay.setDate(cycleDay.getDate() + i);
+        cycleDay.setHours(0, 0, 0, 0);
+
+        console.log('[CycleDays] Checking day', i + 1, ':', cycleDay.toDateString(), 'Is future?', cycleDay > todayStart);
+
+        // Only count as completed if it's not in the future (today or past)
+        if (cycleDay <= todayStart) {
+          const hasJournal = allJournalRecords.some(record => {
+            const journalDate = new Date(record.journalDate);
+            journalDate.setHours(0, 0, 0, 0);
+            return journalDate.getTime() === cycleDay.getTime();
+          });
+          cycleDaysStatus[i] = hasJournal;
+          console.log('[CycleDays] Day', i + 1, 'has journal:', hasJournal);
+        }
+      }
+
+      console.log('[CycleDays] Final status:', cycleDaysStatus);
+      return cycleDaysStatus;
+    } catch (error) {
+      console.error('[ReflectionCalendar] Error calculating cycle days:', error);
+      return Array(7).fill(false);
+    }
+  };
+
+  const cycleDaysStatus = calculateCycleDaysStatus();
 
   return (
     <View style={styles.container}>
+      {/* Title with days until reflection */}
+      <Text style={styles.title}>
+        {daysUntilReflection === null
+          ? 'Start journaling to see reflection days'
+          : daysUntilReflection === 0
+          ? 'Reflection day!'
+          : `${daysUntilReflection} day${daysUntilReflection !== 1 ? 's' : ''} till reflection`}
+      </Text>
+
+      {/* Progress Bar - 7 Day Nodes */}
+      <View style={styles.progressContainer}>
+        <View style={styles.progressNodesContainer}>
+          {cycleDaysStatus.map((isCompleted, index) => {
+            const isReflectionDay = index === 6;
+            const isLastNode = index === 6;
+
+            // Calculate which day we're currently on
+            const todayStart = new Date(today);
+            todayStart.setHours(0, 0, 0, 0);
+
+            let isCurrentDay = false;
+            if (allJournalRecords && allJournalRecords.length > 0) {
+              const sortedJournals = [...allJournalRecords].sort((a, b) => {
+                return new Date(a.journalDate) - new Date(b.journalDate);
+              });
+              const firstJournalDate = new Date(sortedJournals[0].journalDate);
+              const firstJournalUTC = Date.UTC(
+                firstJournalDate.getFullYear(),
+                firstJournalDate.getMonth(),
+                firstJournalDate.getDate()
+              );
+
+              const todayUTC = Date.UTC(
+                todayStart.getFullYear(),
+                todayStart.getMonth(),
+                todayStart.getDate()
+              );
+
+              const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+              const dayInPattern = daysSinceFirst % 7;
+
+              isCurrentDay = dayInPattern === index;
+            }
+
+            return (
+              <React.Fragment key={index}>
+                {/* Node */}
+                <View style={styles.nodeWrapper}>
+                  {/* Outer ring for current day indicator */}
+                  {isCurrentDay && (
+                    <View style={styles.currentDayRing} />
+                  )}
+                  <View
+                    style={[
+                      styles.progressNode,
+                      isCompleted && styles.progressNodeCompleted,
+                      isCurrentDay && !isCompleted && styles.progressNodeCurrent,
+                    ]}
+                  >
+                    {isCompleted ? (
+                      <CheckIcon color="#111827" size={12} />
+                    ) : isReflectionDay ? (
+                      <Ionicons name="star" size={16} color="#9CA3AF" />
+                    ) : null}
+                  </View>
+                </View>
+
+                {/* Connector Line (not after last node) */}
+                {!isLastNode && (
+                  <View style={[
+                    styles.progressConnector,
+                    isCompleted && cycleDaysStatus[index + 1] && styles.progressConnectorCompleted
+                  ]} />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Divider */}
+      <View style={styles.divider} />
+
       {/* Month Navigation Header */}
       <View style={styles.monthHeader}>
         <TouchableOpacity onPress={handlePrevMonth} style={styles.chevronButton}>
@@ -386,25 +625,6 @@ export default function ReflectionCalendar({
         <TouchableOpacity onPress={handleNextMonth} style={styles.chevronButton}>
           <Ionicons name="chevron-forward" size={24} color="#111827" />
         </TouchableOpacity>
-      </View>
-
-      {/* Title with days until reflection */}
-      <Text style={styles.title}>
-        {daysUntilReflection === 0 || (todayColumn === 6)
-          ? 'Reflection day!'
-          : `${daysUntilReflection} day${daysUntilReflection !== 1 ? 's' : ''} till reflection`}
-      </Text>
-
-      {/* Progress Bar */}
-      <View style={styles.progressContainer}>
-        <View style={styles.progressBar}>
-          <View
-            style={[
-              styles.progressFill,
-              { width: `${progressPercentage}%` }
-            ]}
-          />
-        </View>
       </View>
 
       {/* Week day headers */}
@@ -422,7 +642,6 @@ export default function ReflectionCalendar({
           <CalendarDay
             key={`day-${dayData.position}`}
             isCompleted={dayData.isCompleted}
-            isReflectionDay={dayData.isReflectionDay}
             isReviewDay={dayData.isReviewDay}
             isReviewCompleted={dayData.isReviewCompleted}
             isCurrentMonth={dayData.isCurrentMonth}
@@ -637,18 +856,61 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   progressContainer: {
-    marginBottom: 24,
+    marginBottom: 20,
+    paddingHorizontal: 8,
   },
-  progressBar: {
-    height: 12,
+  divider: {
+    height: 1,
     backgroundColor: '#E5E7EB',
-    borderRadius: 6,
-    overflow: 'hidden',
+    marginHorizontal: -20,
+    marginTop: 8,
+    marginBottom: 20,
   },
-  progressFill: {
-    height: '100%',
-    backgroundColor: '#8B9FFF',
-    borderRadius: 6,
+  progressNodesContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  nodeWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  currentDayRing: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: '#3B82F6',
+    backgroundColor: 'transparent',
+  },
+  progressNode: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 2,
+    borderColor: '#D1D5DB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  progressNodeCompleted: {
+    backgroundColor: '#A7D9A5',
+    borderColor: '#A7D9A5',
+  },
+  progressNodeCurrent: {
+    borderWidth: 2.5,
+    borderColor: '#3B82F6',
+  },
+  progressConnector: {
+    flex: 1,
+    height: 2,
+    backgroundColor: '#D1D5DB',
+    marginHorizontal: 4,
+  },
+  progressConnectorCompleted: {
+    backgroundColor: '#10B981',
   },
   weekDaysContainer: {
     flexDirection: 'row',
@@ -691,7 +953,7 @@ const styles = StyleSheet.create({
   legendDot: {
     width: 16,
     height: 16,
-    borderRadius: 8,
+    borderRadius: 4,
   },
   legendReviewCircle: {
     position: 'absolute',
@@ -768,16 +1030,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 16,
-    backgroundColor: colors.white,
+    backgroundColor: '#F9FAFB',
     borderRadius: 12,
     marginBottom: 12,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: colors.border,
-    shadowColor: colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 0,
-    elevation: 2,
   },
   entryCardLeft: {
     flexDirection: 'row',
@@ -822,16 +1079,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 16,
-    backgroundColor: colors.white,
+    backgroundColor: '#F0FDF4',
     borderRadius: 12,
     marginBottom: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    shadowColor: colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 0,
-    elevation: 2,
+    borderWidth: 1.5,
+    borderColor: '#BBF7D0',
   },
   reviewCardContent: {
     flexDirection: 'row',

@@ -5,7 +5,6 @@ import {
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Modal,
   TouchableWithoutFeedback,
   Platform,
@@ -14,7 +13,9 @@ import {
   Alert,
   RefreshControl,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as Notifications from 'expo-notifications';
 import { useAuth } from './AuthContext';
 import { usePhase } from './PhaseContext';
 import MoodJournalScreen from './MoodJournalScreen';
@@ -40,9 +41,10 @@ import DashboardOnboarding, { useDashboardOnboarding } from './components/Dashbo
 import colors from './constants/colors';
 import calendarData from './data/calendarData.json';
 import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById, fetchAllJournalRecords, fetchScaleRecords, createScaleReview, updateScaleReview, fetchJournalById } from './utils/api';
-import { requestNotificationPermissions, scheduleJournalReminders } from './utils/notificationService';
+import { requestNotificationPermissions, scheduleJournalReminders, scheduleReflectionDayReminders, cleanupNotifications, debugScheduledNotifications } from './utils/notificationService';
 
 export default function DashboardScreen() {
+  const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
   const { isPhase2Enabled } = usePhase();
   const { shouldShow: shouldShowOnboarding, isLoading: isLoadingOnboarding } = useDashboardOnboarding(user);
@@ -108,9 +110,22 @@ export default function DashboardScreen() {
     }
   }, [isLoadingOnboarding, shouldShowOnboarding, isLoading, isLoadingScale]);
 
+  // Track if cleanup is complete to prevent scheduling before cleanup
+  const [cleanupComplete, setCleanupComplete] = useState(false);
+
   // Fetch journal records and scale reviews for current month
   useEffect(() => {
     console.log('[Dashboard] useEffect - Initial load for:', currentDisplayMonth.year, currentDisplayMonth.month);
+
+    // Clean up any buggy notifications from previous app versions - MUST complete before scheduling
+    const cleanupAndDebug = async () => {
+      await cleanupNotifications();
+      console.log('[Dashboard] After cleanup, current notifications:');
+      await debugScheduledNotifications();
+      setCleanupComplete(true); // Allow scheduling now
+    };
+    cleanupAndDebug();
+
     loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month);
     loadActiveScale();
     loadAllJournalRecords();
@@ -145,6 +160,49 @@ export default function DashboardScreen() {
 
     setupNotifications();
   }, [user?.preferences]);
+
+  // Set up reflection day notifications based on journal records
+  // IMPORTANT: Only runs after cleanup is complete to prevent race conditions
+  useEffect(() => {
+    if (!cleanupComplete) {
+      console.log('[Notifications] Waiting for cleanup to complete before scheduling');
+      return;
+    }
+
+    const setupReflectionDayNotifications = async () => {
+      if (!user || !user.preferences || !user.preferences.reminderTime) {
+        console.log('[Notifications] No user preferences or reminder time available');
+        return;
+      }
+
+      const hasJournals = allJournalRecords && allJournalRecords.length > 0;
+
+      if (!hasJournals) {
+        console.log('[Notifications] No journal records available yet for reflection day reminders');
+        return;
+      }
+
+      console.log('[Notifications] Cleanup complete, now checking reflection day reminders');
+
+      // Request permissions (in case not already done)
+      const hasPermission = await requestNotificationPermissions();
+
+      if (hasPermission) {
+        // The service function now handles all the duplicate checking internally
+        await scheduleReflectionDayReminders(allJournalRecords, user.preferences.reminderTime);
+
+        // Wait a moment for notifications to be fully persisted, then debug
+        console.log('[Notifications] Waiting 500ms for notifications to be persisted...');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        console.log('[Notifications] After scheduling:');
+        await debugScheduledNotifications();
+      } else {
+        console.log('[Notifications] Permission denied, cannot schedule reflection day reminders');
+      }
+    };
+
+    setupReflectionDayNotifications();
+  }, [cleanupComplete, allJournalRecords, user?.preferences?.reminderTime]);
 
   // Load active reflection scale
   const loadActiveScale = async (forceRefresh = false) => {
@@ -451,7 +509,6 @@ export default function DashboardScreen() {
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   // Refs for onboarding spotlight
-  const fabRef = useRef(null);
   const calendarRef = useRef(null);
   const trendsRef = useRef(null);
   const scalesRef = useRef(null);
@@ -1348,25 +1405,30 @@ export default function DashboardScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.container}>
-        <ScrollView
-          ref={scrollViewRef}
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={handleRefresh}
-              tintColor={colors.primary} // iOS spinner color
-              colors={[colors.primary, colors.primaryDark]} // Android spinner colors
-              progressBackgroundColor={colors.white} // Android background
-              title="Pull to refresh" // iOS text (optional)
-              titleColor={colors.textSecondary} // iOS text color
-            />
+    <View style={styles.container}>
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingTop: insets.top || (Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0),
+            paddingBottom: insets.bottom + 20,
           }
-        >
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor={colors.primary} // iOS spinner color
+            colors={[colors.primary, colors.primaryDark]} // Android spinner colors
+            progressBackgroundColor={colors.white} // Android background
+            title="Pull to refresh" // iOS text (optional)
+            titleColor={colors.textSecondary} // iOS text color
+          />
+        }
+      >
           {/* Header */}
           <View style={styles.header}>
           <Logo size="small" />
@@ -1470,6 +1532,36 @@ export default function DashboardScreen() {
           )}
         </View>
 
+        {/* Reflection Calendar Section */}
+        <View ref={calendarRef} style={styles.section}>
+          {console.log('[Dashboard] Rendering calendar with allJournalRecords:', allJournalRecords.length, 'records')}
+          {console.log('[Dashboard] Sample allJournalRecord:', allJournalRecords[0])}
+          <ReflectionCalendar
+            reflectionInterval={7}
+            journalRecords={journalRecords}
+            allJournalRecords={allJournalRecords}
+            scaleReviews={scaleReviews}
+            onMonthChange={handleCalendarMonthChange}
+            onJournalAction={handleCalendarJournalAction}
+            onViewJournal={handleViewJournal}
+            onScaleReviewAction={handleCalendarScaleReviewAction}
+          />
+
+          {/* Add Entry Button */}
+          <View style={{ marginTop: 16 }}>
+            <Button
+              variant="primary"
+              title="Add an entry"
+              onPress={() => {
+                setEditingJournalId(null);
+                setEditingJournalData(null);
+                setSelectedJournalDate(new Date().toISOString());
+                setShowMoodJournal(true);
+              }}
+            />
+          </View>
+        </View>
+
         {/* Journal Trends Section */}
         <View ref={trendsRef} style={[styles.section, styles.trendsSection]}>
           <Text style={styles.sectionTitle}>Journal trends</Text>
@@ -1494,22 +1586,6 @@ export default function DashboardScreen() {
               <NormalizedValueVisualization data={allJournalRecords} />
             </>
           )}
-        </View>
-
-        {/* Reflection Calendar Section */}
-        <View ref={calendarRef} style={styles.section}>
-          {console.log('[Dashboard] Rendering calendar with allJournalRecords:', allJournalRecords.length, 'records')}
-          {console.log('[Dashboard] Sample allJournalRecord:', allJournalRecords[0])}
-          <ReflectionCalendar
-            reflectionInterval={7}
-            journalRecords={journalRecords}
-            allJournalRecords={allJournalRecords}
-            scaleReviews={scaleReviews}
-            onMonthChange={handleCalendarMonthChange}
-            onJournalAction={handleCalendarJournalAction}
-            onViewJournal={handleViewJournal}
-            onScaleReviewAction={handleCalendarScaleReviewAction}
-          />
         </View>
 
         {/* Your Reflection Scale Section */}
@@ -1576,29 +1652,13 @@ export default function DashboardScreen() {
             </>
           )}
         </View>
-        </ScrollView>
-
-        {/* Floating Action Button */}
-        <TouchableOpacity
-          ref={fabRef}
-          style={styles.fab}
-          onPress={() => {
-            setEditingJournalId(null);
-            setEditingJournalData(null);
-            setSelectedJournalDate(new Date().toISOString());
-            setShowMoodJournal(true);
-          }}
-        >
-          <Ionicons name="add" size={28} color={colors.white} />
-        </TouchableOpacity>
-      </View>
+      </ScrollView>
 
       {/* Dashboard Onboarding */}
       <DashboardOnboarding
         visible={showOnboarding}
         onComplete={() => setShowOnboarding(false)}
         refs={{
-          fabRef,
           calendarRef,
           trendsRef,
           scalesRef,
@@ -1615,25 +1675,20 @@ export default function DashboardScreen() {
       >
         <AccountSettingsScreen onBack={handleAccountSettingsBack} />
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
   container: {
     flex: 1,
     backgroundColor: colors.background,
-    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0,
   },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 20,
+    flexGrow: 1,
   },
   header: {
     flexDirection: 'row',
@@ -1656,8 +1711,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.backgroundCard,
     marginHorizontal: 16,
     marginVertical: 8,
-    borderRadius: 12,
+    borderRadius: 16,
     padding: 20,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   trendsSection: {
     paddingBottom: 12,
@@ -1763,14 +1820,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderRadius: 12,
     minWidth: 200,
-    shadowColor: colors.black,
-    shadowOffset: {
-      width: 0,
-      height: 6,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 0,
-    elevation: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   menuItem: {
     flexDirection: 'row',
@@ -1851,24 +1902,5 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     marginTop: 12,
     textAlign: 'center',
-  },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    bottom: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: colors.black,
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 8,
   },
 }); 
