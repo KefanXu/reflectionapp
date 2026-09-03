@@ -1,17 +1,277 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import apiCache, { CACHE_CONFIG, invalidateJournals, invalidateScales, invalidateScaleReviews } from './apiCache';
 
 // Base API URL - update this to match your backend
-export const API_BASE_URL = 'http://192.168.2.15:8000/api';
+// export const API_BASE_URL = 'http://192.168.2.15:8000/api';
 // export const API_BASE_URL = 'http://192.168.0.142:8000/api';
 // export const API_BASE_URL = 'http://192.168.29.194:8000/api';
-// export const API_BASE_URL = 'https://app.moodloopapi.com/api';
+export const API_BASE_URL = 'https://app.moodloopapi.com/api';
 
-
+const AUTH_TOKEN_KEY = 'jwt_token';
+const USER_DATA_KEY = 'user_data';
+const PHASE_STORAGE_KEY = 'isPhase2Enabled';
+const LOGIN_CREDENTIALS_KEY = 'saved_login_credentials';
+const LOGIN_TIMEOUT_MS = 10000;
 
 // Logout callback - will be set by the app
 let logoutCallback = null;
 let isLoggingOut = false;
+let reauthPromise = null;
+
+const parseStoredJson = (value, fallback = null) => {
+  if (!value) {
+    return fallback;
+  }
+
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    console.warn('[API] Failed to parse stored JSON value');
+    return fallback;
+  }
+};
+
+const parseResponseData = async (response) => {
+  const responseText = await response.text();
+  console.log('Response text length:', responseText.length);
+  console.log('Response text preview:', responseText.substring(0, 200));
+
+  try {
+    const data = JSON.parse(responseText);
+    console.log('Parsed response data:', typeof data, data);
+    return data;
+  } catch (error) {
+    console.log('Failed to parse JSON:', error.message);
+    return responseText;
+  }
+};
+
+const getErrorMessage = (data) => (
+  typeof data === 'string' ? data : (data?.message || data?.error || '')
+);
+
+const resolveUserType = (userData, fallback = 'USER') => (
+  userData?.userType || userData?.user_type || userData?.type || fallback
+);
+
+const isTokenExpiredResponse = (status, data) => {
+  if (status === 498) {
+    return true;
+  }
+
+  if (status !== 401) {
+    return false;
+  }
+
+  const errorMessage = getErrorMessage(data).toLowerCase();
+  return errorMessage.includes('token') ||
+    errorMessage.includes('expired') ||
+    errorMessage.includes('invalid token');
+};
+
+const buildUnauthorizedError = (status, data) => ({
+  status,
+  message: status === 498 ? 'Invalid user token. Please login again.' : 'Session expired. Please login again.',
+  isUnauthorized: true,
+  data,
+});
+
+const triggerLogout = () => {
+  if (logoutCallback && !isLoggingOut) {
+    isLoggingOut = true;
+    setTimeout(() => {
+      logoutCallback();
+      setTimeout(() => {
+        isLoggingOut = false;
+      }, 1000);
+    }, 100);
+  }
+};
+
+export const clearStoredSession = async () => {
+  await AsyncStorage.multiRemove([AUTH_TOKEN_KEY, USER_DATA_KEY, PHASE_STORAGE_KEY]);
+  apiCache.clear();
+};
+
+export const persistLoginCredentials = async (user, password) => {
+  if (!user || !password) {
+    return;
+  }
+
+  try {
+    await SecureStore.setItemAsync(
+      LOGIN_CREDENTIALS_KEY,
+      JSON.stringify({ user, password }),
+      {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+      }
+    );
+  } catch (error) {
+    console.warn('[Auth] Failed to save login credentials:', error);
+  }
+};
+
+export const clearStoredCredentials = async () => {
+  try {
+    await SecureStore.deleteItemAsync(LOGIN_CREDENTIALS_KEY);
+  } catch (error) {
+    console.warn('[Auth] Failed to clear saved credentials:', error);
+  }
+};
+
+const getStoredCredentials = async () => {
+  try {
+    const storedCredentials = await SecureStore.getItemAsync(LOGIN_CREDENTIALS_KEY);
+    return parseStoredJson(storedCredentials, null);
+  } catch (error) {
+    console.warn('[Auth] Failed to read saved credentials:', error);
+    return null;
+  }
+};
+
+const updateStoredUserFromAuthResponse = async (userData, fallbackEmail) => {
+  if (!userData && !fallbackEmail) {
+    return;
+  }
+
+  try {
+    const storedUserData = await AsyncStorage.getItem(USER_DATA_KEY);
+    const storedUser = parseStoredJson(storedUserData, {}) || {};
+
+    const mergedUser = {
+      ...storedUser,
+      ...(userData?.id ? { id: userData.id } : {}),
+      ...(userData?.name ? { name: userData.name } : {}),
+      ...(userData?.email || fallbackEmail ? { email: userData?.email || storedUser.email || fallbackEmail } : {}),
+      userType: resolveUserType(userData, storedUser.userType || 'USER'),
+    };
+
+    await AsyncStorage.setItem(USER_DATA_KEY, JSON.stringify(mergedUser));
+  } catch (error) {
+    console.warn('[Auth] Failed to update stored user data:', error);
+  }
+};
+
+const storeAuthToken = async (token) => {
+  const trimmedToken = token?.trim();
+
+  if (!trimmedToken) {
+    throw new Error('No authentication token received from server');
+  }
+
+  await AsyncStorage.setItem(AUTH_TOKEN_KEY, trimmedToken);
+  return trimmedToken;
+};
+
+export const authenticateUser = async (user, password) => {
+  const timeoutPromise = new Promise((_, reject) => {
+    setTimeout(() => reject(new Error('Request timeout')), LOGIN_TIMEOUT_MS);
+  });
+
+  const fetchPromise = fetch(`${API_BASE_URL}/auth/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      user,
+      password,
+    }),
+  });
+
+  const response = await Promise.race([fetchPromise, timeoutPromise]);
+  const responseText = await response.text();
+  console.log('[Auth] Login response status:', response.status);
+  console.log('[Auth] Login response text:', responseText);
+
+  if (!response.ok) {
+    const errorData = parseStoredJson(responseText, null);
+    throw {
+      status: response.status,
+      message: errorData?.message || errorData?.error || responseText || 'Login failed',
+    };
+  }
+
+  let token;
+  let userData = null;
+
+  try {
+    const parsedResponse = JSON.parse(responseText);
+    console.log('[Auth] Full login response:', parsedResponse);
+    token = parsedResponse.token;
+    userData = parsedResponse.user || parsedResponse;
+  } catch (error) {
+    token = responseText.trim();
+  }
+
+  return {
+    token: token?.trim(),
+    userData,
+  };
+};
+
+export const reauthenticateStoredSession = async () => {
+  if (reauthPromise) {
+    return reauthPromise;
+  }
+
+  reauthPromise = (async () => {
+    const credentials = await getStoredCredentials();
+
+    if (!credentials?.user || !credentials?.password) {
+      throw new Error('No saved login credentials available');
+    }
+
+    const { token, userData } = await authenticateUser(credentials.user, credentials.password);
+    const trimmedToken = await storeAuthToken(token);
+    await updateStoredUserFromAuthResponse(userData, credentials.user);
+
+    return {
+      token: trimmedToken,
+      userData,
+    };
+  })();
+
+  try {
+    return await reauthPromise;
+  } finally {
+    reauthPromise = null;
+  }
+};
+
+const getActiveToken = async (skipReauth = false) => {
+  let token = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
+
+  if (!token && !skipReauth) {
+    try {
+      console.log('[Auth] No token stored, attempting silent sign-in');
+      const result = await reauthenticateStoredSession();
+      token = result?.token || await AsyncStorage.getItem(AUTH_TOKEN_KEY);
+    } catch (error) {
+      console.warn('[Auth] Silent sign-in unavailable:', error.message || error);
+    }
+  }
+
+  return token;
+};
+
+const handleUnauthorizedResponse = async (status, data, retryRequest, canRetry) => {
+  if (canRetry) {
+    try {
+      console.warn('[Auth] Token rejected, attempting silent sign-in');
+      await reauthenticateStoredSession();
+      return await retryRequest();
+    } catch (error) {
+      console.warn('[Auth] Silent sign-in failed:', error.message || error);
+    }
+  }
+
+  await clearStoredSession();
+  await clearStoredCredentials();
+  triggerLogout();
+  throw buildUnauthorizedError(status, data);
+};
 
 /**
  * Set the logout callback to be called when token expires
@@ -37,7 +297,8 @@ export const resetLogoutState = () => {
  */
 export const apiRequest = async (endpoint, options = {}, cacheOptions = {}) => {
   const { useCache = false, maxAge = 60000, forceRefresh = false } = cacheOptions;
-  const method = options.method || 'GET';
+  const { _skipReauth = false, ...fetchOptions } = options;
+  const method = fetchOptions.method || 'GET';
 
   // Only use cache for GET requests
   if (useCache && method === 'GET' && !forceRefresh) {
@@ -49,33 +310,29 @@ export const apiRequest = async (endpoint, options = {}, cacheOptions = {}) => {
       return cached;
     }
   }
+
   try {
-    // Get JWT token from storage
-    const token = await AsyncStorage.getItem('jwt_token');
+    const token = await getActiveToken(_skipReauth);
 
     console.log('API Request:', {
       endpoint: `${API_BASE_URL}${endpoint}`,
-      method: options.method || 'GET',
+      method,
       hasToken: !!token,
       tokenPreview: token ? `${token.substring(0, 20)}...` : 'none',
       tokenLength: token ? token.length : 0
     });
 
-    // Prepare headers
     const headers = {
       'Content-Type': 'application/json',
-      ...options.headers,
+      ...fetchOptions.headers,
     };
 
-    // Add auth-token header if token exists
-    // Trim whitespace from token to avoid issues
     if (token) {
       headers['auth-token'] = token.trim();
     }
 
-    // Make the request
     const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-      ...options,
+      ...fetchOptions,
       headers,
     });
 
@@ -86,79 +343,19 @@ export const apiRequest = async (endpoint, options = {}, cacheOptions = {}) => {
       ok: response.ok
     });
 
-    // Parse response
-    const responseText = await response.text();
-    console.log('Response text length:', responseText.length);
-    console.log('Response text preview:', responseText.substring(0, 200));
+    const data = await parseResponseData(response);
 
-    let data;
-
-    try {
-      data = JSON.parse(responseText);
-      console.log('Parsed response data:', typeof data, data);
-    } catch (e) {
-      console.log('Failed to parse JSON:', e.message);
-      data = responseText;
-    }
-
-    // Handle 498 (invalid token) - clear auth tokens and logout
-    if (response.status === 498) {
-      console.warn('Invalid token, logging out user');
-      await AsyncStorage.removeItem('jwt_token');
-      await AsyncStorage.removeItem('user_data');
-
-      // Trigger logout callback if set (only once)
-      if (logoutCallback && !isLoggingOut) {
-        isLoggingOut = true;
-        setTimeout(() => {
-          logoutCallback();
-          // Reset after a delay to allow for navigation
-          setTimeout(() => {
-            isLoggingOut = false;
-          }, 1000);
-        }, 100);
-      }
-
-      throw {
-        status: response.status,
-        message: 'Invalid user token. Please login again.',
-        isUnauthorized: true,
+    if (isTokenExpiredResponse(response.status, data)) {
+      return await handleUnauthorizedResponse(
+        response.status,
         data,
-      };
+        () => apiRequest(endpoint, { ...fetchOptions, _skipReauth: true }, cacheOptions),
+        !_skipReauth
+      );
     }
 
-    // Handle 401 - check if it's a permission issue or token expiration
     if (response.status === 401) {
-      const errorMessage = typeof data === 'string' ? data : (data.message || data.error || '');
-      const isTokenExpired = errorMessage.toLowerCase().includes('token') ||
-                           errorMessage.toLowerCase().includes('expired') ||
-                           errorMessage.toLowerCase().includes('invalid token');
-
-      // If it's a token issue, logout
-      if (isTokenExpired) {
-        console.warn('Token expired, logging out user');
-        await AsyncStorage.removeItem('jwt_token');
-        await AsyncStorage.removeItem('user_data');
-
-        if (logoutCallback && !isLoggingOut) {
-          isLoggingOut = true;
-          setTimeout(() => {
-            logoutCallback();
-            setTimeout(() => {
-              isLoggingOut = false;
-            }, 1000);
-          }, 100);
-        }
-
-        throw {
-          status: response.status,
-          message: 'Session expired. Please login again.',
-          isUnauthorized: true,
-          data,
-        };
-      }
-
-      // Otherwise, it's a permission issue - don't logout
+      const errorMessage = getErrorMessage(data);
       console.warn('Permission denied:', errorMessage);
       throw {
         status: response.status,
@@ -168,18 +365,16 @@ export const apiRequest = async (endpoint, options = {}, cacheOptions = {}) => {
       };
     }
 
-    // Handle rate limiting (429)
     if (response.status === 429) {
       console.warn('Rate limit exceeded:', data);
       throw {
         status: response.status,
-        message: typeof data === 'string' ? data : (data.message || 'Too many requests. Please wait and try again.'),
+        message: getErrorMessage(data) || 'Too many requests. Please wait and try again.',
         isRateLimited: true,
         data,
       };
     }
 
-    // Handle other errors
     if (!response.ok) {
       console.error('API Request Failed:', {
         endpoint: `${API_BASE_URL}${endpoint}`,
@@ -189,12 +384,11 @@ export const apiRequest = async (endpoint, options = {}, cacheOptions = {}) => {
       });
       throw {
         status: response.status,
-        message: typeof data === 'string' ? data : (data.message || data.error || `Request failed (${response.status})`),
+        message: getErrorMessage(data) || `Request failed (${response.status})`,
         data,
       };
     }
 
-    // Cache successful GET responses if caching is enabled
     if (useCache && method === 'GET') {
       const cacheKey = apiCache.generateKey(endpoint);
       apiCache.set(cacheKey, data);
@@ -225,7 +419,8 @@ export const fetchMonthJournals = async (year, month, forceRefresh = false) => {
     { method: 'GET' },
     { useCache: true, maxAge: CACHE_CONFIG.MONTH_JOURNALS, forceRefresh }
   );
-  return Array.isArray(data) ? data : [];
+  const arr = Array.isArray(data) ? data : [];
+  return arr.map(normalizeJournalRecord);
 };
 
 /**
@@ -321,7 +516,8 @@ export const fetchAllJournalRecords = async (forceRefresh = false) => {
     { method: 'GET' },
     { useCache: true, maxAge: CACHE_CONFIG.ALL_JOURNALS, forceRefresh }
   );
-  return Array.isArray(data) ? data : [];
+  const arr = Array.isArray(data) ? data : [];
+  return arr.map(normalizeJournalRecord);
 };
 
 /**
@@ -334,9 +530,9 @@ export const fetchJournalRecordsByScale = async (scaleId) => {
     const data = await apiRequest(`/journal/scale/${scaleId}`, {
       method: 'GET',
     });
-    return Array.isArray(data) ? data : [];
+    const arr = Array.isArray(data) ? data : [];
+    return arr.map(normalizeJournalRecord);
   } catch (error) {
-    // Return empty array if no records found (404) or other errors
     if (error.status === 404) {
       console.log('No journal records found for scale', scaleId);
       return [];
@@ -370,6 +566,21 @@ export const fetchScaleReviews = async (year, month, forceRefresh = false) => {
   }
 };
 
+// All scales must start from 1. Existing database records may have min=0;
+// this helper normalises any scale object so the rest of the app always sees min=1.
+export const normalizeScale = (scale) => {
+  if (!scale || typeof scale !== 'object') return scale;
+  return { ...scale, min: 1 };
+};
+
+export const normalizeJournalRecord = (record) => {
+  if (!record || typeof record !== 'object') return record;
+  if (record.reportingScaleId && typeof record.reportingScaleId === 'object') {
+    return { ...record, reportingScaleId: normalizeScale(record.reportingScaleId) };
+  }
+  return record;
+};
+
 /**
  * Fetches the currently active reflection scale
  * @param {boolean} forceRefresh - Force refresh from server
@@ -383,7 +594,7 @@ export const fetchActiveScale = async (forceRefresh = false) => {
       { useCache: true, maxAge: CACHE_CONFIG.ACTIVE_SCALE, forceRefresh }
     );
     console.log('fetchActiveScale response:', JSON.stringify(data, null, 2));
-    return data;
+    return normalizeScale(data);
   } catch (error) {
     console.log('fetchActiveScale error:', error);
     // Return null if no active scale found (404) or other errors
@@ -406,7 +617,7 @@ export const fetchScaleById = async (scaleId) => {
       method: 'GET',
     });
     console.log('fetchScaleById response:', JSON.stringify(data, null, 2));
-    return data;
+    return normalizeScale(data);
   } catch (error) {
     console.error('fetchScaleById error:', error);
     throw error;
@@ -431,13 +642,13 @@ export const createScale = async (scaleData) => {
 
   const result = await apiRequest('/scale/new', {
     method: 'POST',
-    body: JSON.stringify(scaleData),
+    body: JSON.stringify({ ...scaleData, min: 1 }),
   });
 
   // Invalidate scale caches after mutation
   invalidateScales();
 
-  return result;
+  return normalizeScale(result);
 };
 
 /**
@@ -448,7 +659,8 @@ export const fetchScaleRecords = async () => {
   const data = await apiRequest('/scale/records', {
     method: 'GET',
   });
-  return Array.isArray(data) ? data : [];
+  const arr = Array.isArray(data) ? data : [];
+  return arr.map(normalizeScale);
 };
 
 /**
@@ -479,7 +691,7 @@ export const updateActiveScale = async (scaleId) => {
   // Invalidate scale caches after mutation
   invalidateScales();
 
-  return result;
+  return normalizeScale(result);
 };
 
 /**
@@ -669,7 +881,7 @@ export const fetchJournalById = async (journalId) => {
   console.log('fetchJournalById completed in', endTime - startTime, 'ms');
   console.log('fetchJournalById response:', result);
 
-  return result;
+  return normalizeJournalRecord(result);
 };
 
 // ========== RESEARCHER/ADMIN API FUNCTIONS ==========
@@ -739,7 +951,8 @@ export const fetchUserJournals = async (userId) => {
   });
 
   console.log('fetchUserJournals response:', data);
-  return Array.isArray(data) ? data : [];
+  const arr = Array.isArray(data) ? data : [];
+  return arr.map(normalizeJournalRecord);
 };
 
 /**
@@ -757,7 +970,8 @@ export const fetchUserJournalsByMonth = async (userId, year, month) => {
   });
 
   console.log('fetchUserJournalsByMonth response:', data);
-  return Array.isArray(data) ? data : [];
+  const arr = Array.isArray(data) ? data : [];
+  return arr.map(normalizeJournalRecord);
 };
 
 /**
@@ -773,7 +987,8 @@ export const fetchUserScales = async (userId) => {
   });
 
   console.log('fetchUserScales response:', data);
-  return Array.isArray(data) ? data : [];
+  const arr = Array.isArray(data) ? data : [];
+  return arr.map(normalizeScale);
 };
 
 /**
@@ -817,30 +1032,131 @@ export const fetchUserScaleReviewsByMonth = async (userId, year, month) => {
  */
 export const validateToken = async () => {
   try {
-    const token = await AsyncStorage.getItem('jwt_token');
-
-    if (!token) {
-      throw new Error('No token found');
-    }
-
-    // Make a simple authenticated request to verify token
-    const response = await fetch(`${API_BASE_URL}/auth/validate`, {
+    return await apiRequest('/auth/validate', {
       method: 'GET',
-      headers: {
-        'auth-token': token.trim(),
-      },
     });
-
-    if (!response.ok) {
-      throw new Error('Token validation failed');
-    }
-
-    const userData = await response.json();
-    return userData;
   } catch (error) {
     console.error('Token validation error:', error);
     throw error;
   }
+};
+
+const getMediaMimeType = (media, fileExtension) => {
+  if (media.type) {
+    return media.type;
+  }
+
+  if (!fileExtension) {
+    return 'image/jpeg';
+  }
+
+  const ext = fileExtension.toLowerCase();
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'mp4') return 'video/mp4';
+  if (ext === 'mov') return 'video/quicktime';
+  return 'image/jpeg';
+};
+
+const buildJournalFormData = (journalData) => {
+  const formData = new FormData();
+  formData.append('reportingScaleId', journalData.reportingScaleId);
+  formData.append('reportedValue', journalData.reportedValue.toString());
+  formData.append('journalDate', journalData.journalDate || new Date().toISOString());
+
+  if (journalData.description) {
+    formData.append('description', journalData.description.substring(0, 1000));
+  }
+
+  if (journalData.tags && journalData.tags.length > 0) {
+    journalData.tags.forEach(tag => {
+      formData.append('tags[]', tag.substring(0, 100));
+    });
+  }
+
+  const mediaFiles = [];
+  if (journalData.media) {
+    if (Array.isArray(journalData.media)) {
+      mediaFiles.push(...journalData.media);
+    } else {
+      mediaFiles.push(journalData.media);
+    }
+  }
+
+  if (journalData.drawing?.uploadedImage) {
+    mediaFiles.push(journalData.drawing.uploadedImage);
+  }
+
+  for (let i = 0; i < Math.min(mediaFiles.length, 10); i++) {
+    const media = mediaFiles[i];
+    const uri = media.uri;
+    const uriParts = uri.split('.');
+    const fileExtension = uriParts[uriParts.length - 1];
+
+    formData.append('media', {
+      uri,
+      type: getMediaMimeType(media, fileExtension),
+      name: `media_${i}.${fileExtension || 'jpg'}`,
+    });
+  }
+
+  return formData;
+};
+
+const executeMultipartRequest = async (endpoint, method, buildFormData, skipReauth = false) => {
+  const token = await getActiveToken(skipReauth);
+  const headers = {
+    'Content-Type': 'multipart/form-data',
+  };
+
+  if (token) {
+    headers['auth-token'] = token.trim();
+  }
+
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    method,
+    headers,
+    body: buildFormData(),
+  });
+
+  console.log('API Response:', {
+    endpoint,
+    status: response.status,
+    statusText: response.statusText
+  });
+
+  const data = await parseResponseData(response);
+
+  if (isTokenExpiredResponse(response.status, data)) {
+    return await handleUnauthorizedResponse(
+      response.status,
+      data,
+      () => executeMultipartRequest(endpoint, method, buildFormData, true),
+      !skipReauth
+    );
+  }
+
+  if (response.status === 401) {
+    const errorMessage = getErrorMessage(data);
+    console.warn('Permission denied:', errorMessage);
+    throw {
+      status: response.status,
+      message: errorMessage || 'You do not have permission to perform this action.',
+      isPermissionDenied: true,
+      data,
+    };
+  }
+
+  if (!response.ok) {
+    throw {
+      status: response.status,
+      message: getErrorMessage(data) || `Request failed (${response.status})`,
+      data,
+    };
+  }
+
+  return data;
 };
 
 /**
@@ -856,188 +1172,14 @@ export const validateToken = async () => {
  */
 export const createJournalWithMedia = async (journalData) => {
   try {
-    const token = await AsyncStorage.getItem('jwt_token');
-
-    // Create FormData object
-    const formData = new FormData();
-
-    // Add required fields
-    formData.append('reportingScaleId', journalData.reportingScaleId);
-    formData.append('reportedValue', journalData.reportedValue.toString());
-    formData.append('journalDate', journalData.journalDate || new Date().toISOString());
-
-    // Add optional description
-    if (journalData.description) {
-      formData.append('description', journalData.description.substring(0, 1000));
-    }
-
-    // Add optional tags - append each tag individually for proper array handling
-    if (journalData.tags && journalData.tags.length > 0) {
-      journalData.tags.forEach(tag => {
-        formData.append('tags[]', tag.substring(0, 100));
-      });
-    }
-
-    // Collect and append media files
-    const mediaFiles = [];
-
-    // Add media from media selection
-    if (journalData.media) {
-      if (Array.isArray(journalData.media)) {
-        mediaFiles.push(...journalData.media);
-      } else {
-        mediaFiles.push(journalData.media);
-      }
-    }
-
-    // Add drawing as media if it exists
-    if (journalData.drawing?.uploadedImage) {
-      mediaFiles.push(journalData.drawing.uploadedImage);
-    }
-
-    // Append each media file to FormData (up to 10 files)
-    for (let i = 0; i < Math.min(mediaFiles.length, 10); i++) {
-      const media = mediaFiles[i];
-      const uri = media.uri;
-
-      // Get file extension from URI
-      const uriParts = uri.split('.');
-      const fileExtension = uriParts[uriParts.length - 1];
-
-      // Determine mime type
-      let mimeType = 'image/jpeg';
-      if (media.type) {
-        mimeType = media.type;
-      } else if (fileExtension) {
-        const ext = fileExtension.toLowerCase();
-        if (ext === 'png') mimeType = 'image/png';
-        else if (ext === 'jpg' || ext === 'jpeg') mimeType = 'image/jpeg';
-        else if (ext === 'gif') mimeType = 'image/gif';
-        else if (ext === 'mp4') mimeType = 'video/mp4';
-        else if (ext === 'mov') mimeType = 'video/quicktime';
-      }
-
-      // Create file object for React Native
-      const file = {
-        uri: uri,
-        type: mimeType,
-        name: `media_${i}.${fileExtension || 'jpg'}`,
-      };
-
-      formData.append('media', file);
-    }
-
     console.log('Creating journal with FormData');
+    const data = await executeMultipartRequest(
+      '/journal/new',
+      'POST',
+      () => buildJournalFormData(journalData)
+    );
 
-    // Prepare headers
-    const headers = {
-      'Content-Type': 'multipart/form-data',
-    };
-
-    // Add auth-token header if token exists
-    // Trim whitespace from token to avoid issues
-    if (token) {
-      headers['auth-token'] = token.trim();
-    }
-
-    // Make the API request
-    const response = await fetch(`${API_BASE_URL}/journal/new`, {
-      method: 'POST',
-      headers,
-      body: formData,
-    });
-
-    console.log('API Response:', {
-      status: response.status,
-      statusText: response.statusText
-    });
-
-    // Parse response
-    const responseText = await response.text();
-    let data;
-
-    try {
-      data = JSON.parse(responseText);
-    } catch {
-      data = responseText;
-    }
-
-    // Handle 498 (invalid token) - clear storage and logout
-    if (response.status === 498) {
-      console.warn('Invalid token, logging out user');
-      await AsyncStorage.removeItem('jwt_token');
-      await AsyncStorage.removeItem('user_data');
-
-      // Trigger logout callback if set (only once)
-      if (logoutCallback && !isLoggingOut) {
-        isLoggingOut = true;
-        setTimeout(() => {
-          logoutCallback();
-          // Reset after a delay to allow for navigation
-          setTimeout(() => {
-            isLoggingOut = false;
-          }, 1000);
-        }, 100);
-      }
-
-      throw {
-        status: response.status,
-        message: 'Invalid user token. Please login again.',
-        isUnauthorized: true,
-        data,
-      };
-    }
-
-    // Handle 401 - check if it's a permission issue or token expiration
-    if (response.status === 401) {
-      const errorMessage = typeof data === 'string' ? data : (data.message || data.error || '');
-      const isTokenExpired = errorMessage.toLowerCase().includes('token') ||
-                           errorMessage.toLowerCase().includes('expired') ||
-                           errorMessage.toLowerCase().includes('invalid token');
-
-      // If it's a token issue, logout
-      if (isTokenExpired) {
-        console.warn('Token expired, logging out user');
-        await AsyncStorage.removeItem('jwt_token');
-        await AsyncStorage.removeItem('user_data');
-
-        if (logoutCallback && !isLoggingOut) {
-          isLoggingOut = true;
-          setTimeout(() => {
-            logoutCallback();
-            setTimeout(() => {
-              isLoggingOut = false;
-            }, 1000);
-          }, 100);
-        }
-
-        throw {
-          status: response.status,
-          message: 'Session expired. Please login again.',
-          isUnauthorized: true,
-          data,
-        };
-      }
-
-      // Otherwise, it's a permission issue - don't logout
-      console.warn('Permission denied:', errorMessage);
-      throw {
-        status: response.status,
-        message: errorMessage || 'You do not have permission to perform this action.',
-        isPermissionDenied: true,
-        data,
-      };
-    }
-
-    // Handle other errors
-    if (!response.ok) {
-      throw {
-        status: response.status,
-        message: data.message || data.error || `Request failed (${response.status})`,
-        data,
-      };
-    }
-
+    invalidateJournals();
     return data;
   } catch (error) {
     console.error('Error creating journal with media:', error);
@@ -1053,144 +1195,14 @@ export const createJournalWithMedia = async (journalData) => {
  */
 export const updateJournalWithMedia = async (journalId, journalData) => {
   try {
-    const token = await AsyncStorage.getItem('jwt_token');
-
-    // Create FormData object
-    const formData = new FormData();
-
-    // Add required fields
-    formData.append('reportingScaleId', journalData.reportingScaleId);
-    formData.append('reportedValue', journalData.reportedValue.toString());
-    formData.append('journalDate', journalData.journalDate || new Date().toISOString());
-
-    // Add optional description
-    if (journalData.description) {
-      formData.append('description', journalData.description.substring(0, 1000));
-    }
-
-    // Add optional tags - append each tag individually for proper array handling
-    if (journalData.tags && journalData.tags.length > 0) {
-      journalData.tags.forEach(tag => {
-        formData.append('tags[]', tag.substring(0, 100));
-      });
-    }
-
-    // Collect and append media files
-    const mediaFiles = [];
-
-    // Add media from media selection
-    if (journalData.media) {
-      if (Array.isArray(journalData.media)) {
-        mediaFiles.push(...journalData.media);
-      } else {
-        mediaFiles.push(journalData.media);
-      }
-    }
-
-    // Add drawing as media if it exists
-    if (journalData.drawing?.uploadedImage) {
-      mediaFiles.push(journalData.drawing.uploadedImage);
-    }
-
-    // Append each media file to FormData (up to 10 files)
-    for (let i = 0; i < Math.min(mediaFiles.length, 10); i++) {
-      const media = mediaFiles[i];
-      const uri = media.uri;
-
-      // Get file extension from URI
-      const uriParts = uri.split('.');
-      const fileExtension = uriParts[uriParts.length - 1];
-
-      // Determine mime type
-      let mimeType = 'image/jpeg';
-      if (media.type) {
-        mimeType = media.type;
-      } else if (fileExtension) {
-        const ext = fileExtension.toLowerCase();
-        if (ext === 'png') mimeType = 'image/png';
-        else if (ext === 'jpg' || ext === 'jpeg') mimeType = 'image/jpeg';
-        else if (ext === 'gif') mimeType = 'image/gif';
-        else if (ext === 'mp4') mimeType = 'video/mp4';
-        else if (ext === 'mov') mimeType = 'video/quicktime';
-      }
-
-      // Create file object for React Native
-      const file = {
-        uri: uri,
-        type: mimeType,
-        name: `media_${i}.${fileExtension || 'jpg'}`,
-      };
-
-      formData.append('media', file);
-    }
-
     console.log('Updating journal with FormData, ID:', journalId);
+    const data = await executeMultipartRequest(
+      `/journal/update/${journalId}`,
+      'PATCH',
+      () => buildJournalFormData(journalData)
+    );
 
-    // Prepare headers
-    const headers = {
-      'Content-Type': 'multipart/form-data',
-    };
-
-    // Add auth-token header if token exists
-    if (token) {
-      headers['auth-token'] = token.trim();
-    }
-
-    // Make the API request - use PATCH method for update
-    const response = await fetch(`${API_BASE_URL}/journal/update/${journalId}`, {
-      method: 'PATCH',
-      headers,
-      body: formData,
-    });
-
-    console.log('API Response:', {
-      status: response.status,
-      statusText: response.statusText
-    });
-
-    // Parse response
-    const responseText = await response.text();
-    let data;
-
-    try {
-      data = JSON.parse(responseText);
-    } catch {
-      data = responseText;
-    }
-
-    // Handle errors same way as create
-    if (response.status === 498 || response.status === 401) {
-      console.warn('Invalid token, logging out user');
-      await AsyncStorage.removeItem('jwt_token');
-      await AsyncStorage.removeItem('user_data');
-
-      if (logoutCallback && !isLoggingOut) {
-        isLoggingOut = true;
-        setTimeout(() => {
-          logoutCallback();
-          setTimeout(() => {
-            isLoggingOut = false;
-          }, 1000);
-        }, 100);
-      }
-
-      throw {
-        status: response.status,
-        message: 'Invalid user token. Please login again.',
-        isUnauthorized: true,
-        data,
-      };
-    }
-
-    if (!response.ok) {
-      console.error('Error updating journal with media:', { status: response.status, data });
-      throw {
-        status: response.status,
-        message: `Request failed (${response.status})`,
-        data,
-      };
-    }
-
+    invalidateJournals();
     return data;
   } catch (error) {
     console.error('Error updating journal with media:', error);

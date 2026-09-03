@@ -13,19 +13,33 @@ import {
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Logo from './components/Logo';
 import Button from './components/Button';
+import AnnotationUsageStatsCard from './components/AnnotationUsageStatsCard';
+import ScaleUsageStatsCard from './components/ScaleUsageStatsCard';
+import ReportUsageStatsCard from './components/ReportUsageStatsCard';
 import colors from './constants/colors';
-import { fetchUserById } from './utils/api';
+import {
+  fetchUserById,
+  fetchUserJournals,
+  fetchUserScales,
+  fetchUserScaleReviews,
+} from './utils/api';
+import { computeAnnotationStats } from './utils/annotationStats';
+import { computeScaleStats } from './utils/scaleStats';
+import { computeReportStats } from './utils/reportStats';
 
 export default function ParticipantDetailsScreen({
   userId,
   onBack,
   onViewJournals,
   onViewScales,
-  onViewScaleReviews,
 }) {
   const [userDetails, setUserDetails] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
+  const [annotationStats, setAnnotationStats] = useState(null);
+  const [scaleStats, setScaleStats] = useState(null);
+  const [reportStats, setReportStats] = useState(null);
+  const [isLoadingStats, setIsLoadingStats] = useState(true);
 
   useEffect(() => {
     loadUserDetails();
@@ -35,15 +49,26 @@ export default function ParticipantDetailsScreen({
     try {
       setIsLoading(true);
       setHasError(false);
+      setIsLoadingStats(true);
 
-      const details = await fetchUserById(userId);
+      const [details, journals, scales, reviews] = await Promise.all([
+        fetchUserById(userId),
+        fetchUserJournals(userId),
+        fetchUserScales(userId),
+        fetchUserScaleReviews(userId),
+      ]);
+
       console.log('User details:', details);
       setUserDetails(details);
+      setAnnotationStats(computeAnnotationStats(journals));
+      setScaleStats(computeScaleStats(scales, reviews));
+      setReportStats(computeReportStats(journals, scales));
     } catch (error) {
       console.error('Error loading user details:', error);
       setHasError(true);
     } finally {
       setIsLoading(false);
+      setIsLoadingStats(false);
     }
   };
 
@@ -105,6 +130,33 @@ export default function ParticipantDetailsScreen({
           )}
         </View>
 
+        {/* Per-user report stats */}
+        {!isLoading && !hasError && (
+          <ReportUsageStatsCard
+            title="Reports for this participant"
+            stats={reportStats}
+            isLoading={isLoadingStats}
+          />
+        )}
+
+        {/* Per-user annotation stats */}
+        {!isLoading && !hasError && (
+          <AnnotationUsageStatsCard
+            title="Annotation usage for this participant"
+            stats={annotationStats}
+            isLoading={isLoadingStats}
+          />
+        )}
+
+        {/* Per-user scale usage & ratings */}
+        {!isLoading && !hasError && (
+          <ScaleUsageStatsCard
+            title="Scale usage & ratings for this participant"
+            stats={scaleStats}
+            isLoading={isLoadingStats}
+          />
+        )}
+
         {/* Navigation Options */}
         {!isLoading && !hasError && (
           <View style={styles.section}>
@@ -128,22 +180,9 @@ export default function ParticipantDetailsScreen({
                 <MaterialCommunityIcons name="chart-line" size={28} color={colors.primary} />
               </View>
               <View style={styles.optionInfo}>
-                <Text style={styles.optionTitle}>Scales Used</Text>
+                <Text style={styles.optionTitle}>Scales & Reviews</Text>
                 <Text style={styles.optionDescription}>
-                  View all reflection scales used by participant
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color={colors.textTertiary} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.optionCard} onPress={onViewScaleReviews}>
-              <View style={styles.optionIcon}>
-                <MaterialCommunityIcons name="text-box-check" size={28} color={colors.primary} />
-              </View>
-              <View style={styles.optionInfo}>
-                <Text style={styles.optionTitle}>Scale Reviews</Text>
-                <Text style={styles.optionDescription}>
-                  View submitted scale review responses
+                  View all scales and scale review responses
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={24} color={colors.textTertiary} />

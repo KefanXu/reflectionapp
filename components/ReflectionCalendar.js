@@ -6,6 +6,7 @@ import CalendarDay from './CalendarDay';
 import Button from './Button';
 import colors from '../constants/colors';
 import { usePhase } from '../PhaseContext';
+import { addCalendarDays, compareCalendarDates, getCalendarDateParts, getDaysBetweenCalendarDates, isSameCalendarDay } from '../utils/dateUtils';
 
 const CheckIcon = ({ color = '#111827', size = 16 }) => (
   <Svg width={size} height={size} viewBox="0 0 22 22" fill="none">
@@ -45,6 +46,113 @@ export default function ReflectionCalendar({
   const referenceDate = new Date(today);
   referenceDate.setMonth(today.getMonth() + monthOffset);
 
+  const formatScoreValue = (value) => {
+    if (typeof value !== 'number') {
+      const numericValue = Number(value);
+      if (!Number.isFinite(numericValue)) {
+        return '--';
+      }
+
+      return Number.isInteger(numericValue)
+        ? String(numericValue)
+        : Number(numericValue.toFixed(1)).toString();
+    }
+
+    return Number.isInteger(value)
+      ? String(value)
+      : Number(value.toFixed(1)).toString();
+  };
+
+  const getScaleId = (entry) => {
+    if (!entry?.reportingScaleId) {
+      return null;
+    }
+
+    if (typeof entry.reportingScaleId === 'object') {
+      return entry.reportingScaleId._id || null;
+    }
+
+    return entry.reportingScaleId;
+  };
+
+  const getPopulatedScaleForEntry = (entry) => {
+    if (!entry?.reportingScaleId) {
+      return null;
+    }
+
+    if (typeof entry.reportingScaleId === 'object' && typeof entry.reportingScaleId.max === 'number') {
+      return entry.reportingScaleId;
+    }
+
+    const matchingFullRecord = allJournalRecords.find((record) => record?._id === entry?._id);
+    if (
+      matchingFullRecord?.reportingScaleId &&
+      typeof matchingFullRecord.reportingScaleId === 'object' &&
+      typeof matchingFullRecord.reportingScaleId.max === 'number'
+    ) {
+      return matchingFullRecord.reportingScaleId;
+    }
+
+    const scaleId = getScaleId(entry);
+    if (!scaleId) {
+      return null;
+    }
+
+    const matchingScaleRecord = allJournalRecords.find((record) => {
+      const recordScaleId = getScaleId(record);
+      return recordScaleId === scaleId &&
+        record?.reportingScaleId &&
+        typeof record.reportingScaleId === 'object' &&
+        typeof record.reportingScaleId.max === 'number';
+    });
+
+    return matchingScaleRecord?.reportingScaleId || null;
+  };
+
+  const getScaleMaxValue = (entry) => {
+    const populatedScale = getPopulatedScaleForEntry(entry);
+
+    if (populatedScale && typeof populatedScale.max === 'number') {
+      return formatScoreValue(populatedScale.max);
+    }
+
+    return null;
+  };
+
+  const getJournalEntriesByDay = () => {
+    const displayedMonth = referenceDate.getMonth();
+    const displayedYear = referenceDate.getFullYear();
+    const entriesByDay = new Map();
+
+    journalRecords
+      .filter(record => {
+        const journalDate = getCalendarDateParts(record.journalDate);
+        return journalDate?.month === displayedMonth &&
+               journalDate?.year === displayedYear;
+      })
+      .forEach(record => {
+        const dayOfMonth = getCalendarDateParts(record.journalDate)?.day;
+        if (!dayOfMonth) {
+          return;
+        }
+        if (!entriesByDay.has(dayOfMonth)) {
+          entriesByDay.set(dayOfMonth, []);
+        }
+        entriesByDay.get(dayOfMonth).push(record);
+      });
+
+    entriesByDay.forEach((entries, dayOfMonth) => {
+      entries.sort((a, b) => {
+        const dateA = new Date(a.created || a.createdAt || a.journalDate);
+        const dateB = new Date(b.created || b.createdAt || b.journalDate);
+        return dateA - dateB;
+      });
+      entriesByDay.set(dayOfMonth, entries);
+    });
+
+    return entriesByDay;
+  };
+
   // Convert journal records to completed days for the current displayed month
   const getCompletedDaysFromJournals = () => {
     const displayedMonth = referenceDate.getMonth();
@@ -52,11 +160,12 @@ export default function ReflectionCalendar({
 
     const completed = journalRecords
       .filter(record => {
-        const journalDate = new Date(record.journalDate);
-        return journalDate.getMonth() === displayedMonth &&
-               journalDate.getFullYear() === displayedYear;
+        const journalDate = getCalendarDateParts(record.journalDate);
+        return journalDate?.month === displayedMonth &&
+               journalDate?.year === displayedYear;
       })
-      .map(record => new Date(record.journalDate).getDate());
+      .map(record => getCalendarDateParts(record.journalDate)?.day)
+      .filter(Boolean);
 
     console.log('Completed days from API:', {
       displayedMonth: displayedMonth + 1,
@@ -69,6 +178,7 @@ export default function ReflectionCalendar({
   };
 
   const completedDaysForMonth = getCompletedDaysFromJournals();
+  const journalEntriesByDay = getJournalEntriesByDay();
 
   // Get completed review days from scale reviews
   const getCompletedReviewDays = () => {
@@ -77,11 +187,12 @@ export default function ReflectionCalendar({
 
     const completed = scaleReviews
       .filter(review => {
-        const reviewDate = new Date(review.time);
-        return reviewDate.getMonth() === displayedMonth &&
-               reviewDate.getFullYear() === displayedYear;
+        const reviewDate = getCalendarDateParts(review.time);
+        return reviewDate?.month === displayedMonth &&
+               reviewDate?.year === displayedYear;
       })
-      .map(review => new Date(review.time).getDate());
+      .map(review => getCalendarDateParts(review.time)?.day)
+      .filter(Boolean);
 
     console.log('Completed review days from API:', {
       displayedMonth: displayedMonth + 1,
@@ -112,10 +223,7 @@ export default function ReflectionCalendar({
       console.log('[ReviewDays] Sorting', allJournalRecords.length, 'journal records');
 
       const sortedJournals = [...allJournalRecords].sort((a, b) => {
-        const dateA = new Date(a.journalDate);
-        const dateB = new Date(b.journalDate);
-        console.log('[ReviewDays] Comparing dates:', dateA, dateB);
-        return dateA - dateB;
+        return compareCalendarDates(a.journalDate, b.journalDate);
       });
 
       console.log('[ReviewDays] First journal record:', sortedJournals[0]);
@@ -123,16 +231,16 @@ export default function ReflectionCalendar({
       const firstJournalDateString = sortedJournals[0].journalDate;
       console.log('[ReviewDays] First journal journalDate string:', firstJournalDateString);
 
-      const firstJournalDate = new Date(firstJournalDateString);
-      console.log('[ReviewDays] First journal Date object:', firstJournalDate);
-      console.log('[ReviewDays] First journal date valid?', !isNaN(firstJournalDate.getTime()));
+      const firstJournalDate = getCalendarDateParts(firstJournalDateString);
+      console.log('[ReviewDays] First journal date parts:', firstJournalDate);
+      console.log('[ReviewDays] First journal date valid?', !!firstJournalDate);
 
-      if (isNaN(firstJournalDate.getTime())) {
+      if (!firstJournalDate) {
         console.error('[ReviewDays] Invalid date from journalDate:', firstJournalDateString);
         return [];
       }
 
-      console.log('[ReviewDays] First journal entry date:', firstJournalDate.toISOString());
+      console.log('[ReviewDays] First journal entry date:', firstJournalDateString);
 
       // Calculate review days: every 7 days starting on the 7th day (6 days AFTER first journal date)
       const reviewDays = [];
@@ -141,43 +249,41 @@ export default function ReflectionCalendar({
 
       console.log('[ReviewDays] Month range:', monthStart.toISOString(), 'to', monthEnd.toISOString());
 
-      // Calculate days difference using timestamps to avoid date overflow
-      const firstJournalTime = firstJournalDate.getTime();
-      const monthStartTime = monthStart.getTime();
-      const dayInMs = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
-
       // First review is on the 7th day (6 days after the first journal)
-      const firstReviewTime = firstJournalTime + (6 * 24 * 60 * 60 * 1000);
+      const firstReviewDate = addCalendarDays(firstJournalDateString, 6);
+      if (!firstReviewDate) {
+        return [];
+      }
 
-      console.log('[ReviewDays] Timestamps - firstJournal:', firstJournalTime, 'firstReview:', firstReviewTime, 'monthStart:', monthStartTime);
+      const daysFromFirstReviewToMonthStart = getDaysBetweenCalendarDates(firstReviewDate, monthStart);
+
+      console.log('[ReviewDays] First review date:', firstReviewDate?.toISOString(), 'days to month start:', daysFromFirstReviewToMonthStart);
 
       // Calculate how many 7-day cycles have passed since first review day
-      let cyclesSinceFirstReview = Math.floor((monthStartTime - firstReviewTime) / dayInMs);
+      let cyclesSinceFirstReview = Math.floor((daysFromFirstReviewToMonthStart || 0) / 7);
       if (cyclesSinceFirstReview < 0) cyclesSinceFirstReview = 0;
 
       console.log('[ReviewDays] Cycles since first review:', cyclesSinceFirstReview);
 
       // Start from the first review day in or after this month
-      let reviewTime = firstReviewTime + (cyclesSinceFirstReview * dayInMs);
+      let reviewDate = addCalendarDays(firstReviewDate, cyclesSinceFirstReview * 7);
 
-      console.log('[ReviewDays] Starting review time:', new Date(reviewTime).toISOString());
+      console.log('[ReviewDays] Starting review date:', reviewDate?.toISOString());
 
       // Collect all review days in this month
       let iterations = 0;
       const maxIterations = 10; // Safety limit (max ~2.5 months)
 
-      while (reviewTime <= monthEnd.getTime() && iterations < maxIterations) {
-        const reviewDate = new Date(reviewTime);
-
+      while (reviewDate && compareCalendarDates(reviewDate, monthEnd) <= 0 && iterations < maxIterations) {
         console.log('[ReviewDays] Iteration', iterations, '- Review date:', reviewDate.toISOString());
 
-        if (reviewDate >= monthStart && reviewDate <= monthEnd) {
+        if (compareCalendarDates(reviewDate, monthStart) >= 0 && compareCalendarDates(reviewDate, monthEnd) <= 0) {
           const dayOfMonth = reviewDate.getDate();
           console.log('[ReviewDays] Adding day:', dayOfMonth);
           reviewDays.push(dayOfMonth);
         }
 
-        reviewTime += dayInMs;
+        reviewDate = addCalendarDays(reviewDate, 7);
         iterations++;
       }
 
@@ -249,6 +355,12 @@ export default function ReflectionCalendar({
 
     // Only mark as completed if it's in the displayed month (not overflow days)
     const isCompleted = isCurrentMonth && (isPast || isToday) && completedDaysForMonth.includes(cellDayOfMonth);
+    const entriesForDay = journalEntriesByDay.get(cellDayOfMonth) || [];
+    const firstEntryForDay = entriesForDay[0];
+    const scaleMaxValue = getScaleMaxValue(firstEntryForDay);
+    const scoreDisplay = firstEntryForDay
+      ? `${formatScoreValue(firstEntryForDay.reportedValue)}${scaleMaxValue ? `/${scaleMaxValue}` : ''}`
+      : null;
 
     // Check if review was completed for this day
     const isReviewCompleted = isCurrentMonth && completedReviewDays.includes(cellDayOfMonth);
@@ -268,6 +380,8 @@ export default function ReflectionCalendar({
       isToday,
       isFuture,
       isPast,
+      scoreDisplay,
+      hasMultipleEntries: entriesForDay.length > 1,
     });
   }
 
@@ -279,9 +393,7 @@ export default function ReflectionCalendar({
 
     const entriesForDate = journalRecords
       .filter(record => {
-        const journalDate = new Date(record.journalDate);
-        journalDate.setHours(0, 0, 0, 0);
-        return journalDate.getTime() === selectedDateObj.getTime();
+        return isSameCalendarDay(record.journalDate, selectedDateObj);
       })
       .sort((a, b) => {
         const dateA = new Date(a.created || a.createdAt);
@@ -371,38 +483,22 @@ export default function ReflectionCalendar({
 
     try {
       const sortedJournals = [...allJournalRecords].sort((a, b) => {
-        const dateA = new Date(a.journalDate);
-        const dateB = new Date(b.journalDate);
-        return dateA - dateB;
+        return compareCalendarDates(a.journalDate, b.journalDate);
       });
 
-      const firstJournalDate = new Date(sortedJournals[0].journalDate);
-      // Normalize to UTC midnight to avoid timezone issues
-      const firstJournalUTC = Date.UTC(
-        firstJournalDate.getFullYear(),
-        firstJournalDate.getMonth(),
-        firstJournalDate.getDate()
-      );
-
-      if (isNaN(firstJournalDate.getTime())) return null;
+      const firstJournalDate = sortedJournals[0].journalDate;
+      if (!getCalendarDateParts(firstJournalDate)) return null;
 
       const todayStart = new Date(today);
-      // Normalize to UTC midnight to avoid timezone issues
-      const todayUTC = Date.UTC(
-        todayStart.getFullYear(),
-        todayStart.getMonth(),
-        todayStart.getDate()
-      );
 
-      console.log('[DaysUntilReflection] First journal:', firstJournalDate.toDateString(), firstJournalDate.toISOString());
+      console.log('[DaysUntilReflection] First journal:', firstJournalDate);
       console.log('[DaysUntilReflection] Today:', todayStart.toDateString(), todayStart.toISOString());
 
       // Calculate days since first journal using UTC timestamps to avoid DST issues
-      const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+      const daysSinceFirst = getDaysBetweenCalendarDates(firstJournalDate, todayStart);
+      if (daysSinceFirst === null) return null;
 
       console.log('[DaysUntilReflection] Days since first journal:', daysSinceFirst);
-      console.log('[DaysUntilReflection] Milliseconds difference:', todayUTC - firstJournalUTC);
-      console.log('[DaysUntilReflection] Exact days:', (todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
 
       // First reflection is on day 6 (6 days after first journal)
       // Then every 7 days after that
@@ -453,28 +549,18 @@ export default function ReflectionCalendar({
     try {
       // Find first journal date
       const sortedJournals = [...allJournalRecords].sort((a, b) => {
-        return new Date(a.journalDate) - new Date(b.journalDate);
+        return compareCalendarDates(a.journalDate, b.journalDate);
       });
 
-      const firstJournalDate = new Date(sortedJournals[0].journalDate);
-      const firstJournalUTC = Date.UTC(
-        firstJournalDate.getFullYear(),
-        firstJournalDate.getMonth(),
-        firstJournalDate.getDate()
-      );
-
+      const firstJournalDate = sortedJournals[0].journalDate;
       const todayStart = new Date(today);
-      const todayUTC = Date.UTC(
-        todayStart.getFullYear(),
-        todayStart.getMonth(),
-        todayStart.getDate()
-      );
 
-      console.log('[CycleDays] First journal:', firstJournalDate.toDateString());
+      console.log('[CycleDays] First journal:', firstJournalDate);
       console.log('[CycleDays] Today:', todayStart.toDateString());
 
       // Calculate days since first journal using UTC to avoid DST issues
-      const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+      const daysSinceFirst = getDaysBetweenCalendarDates(firstJournalDate, todayStart);
+      if (daysSinceFirst === null) return Array(7).fill(false);
 
       console.log('[CycleDays] Days since first journal:', daysSinceFirst);
 
@@ -510,9 +596,7 @@ export default function ReflectionCalendar({
         // Only count as completed if it's not in the future (today or past)
         if (cycleDay <= todayStart) {
           const hasJournal = allJournalRecords.some(record => {
-            const journalDate = new Date(record.journalDate);
-            journalDate.setHours(0, 0, 0, 0);
-            return journalDate.getTime() === cycleDay.getTime();
+            return isSameCalendarDay(record.journalDate, cycleDay);
           });
           cycleDaysStatus[i] = hasJournal;
           console.log('[CycleDays] Day', i + 1, 'has journal:', hasJournal);
@@ -554,25 +638,13 @@ export default function ReflectionCalendar({
             let isCurrentDay = false;
             if (allJournalRecords && allJournalRecords.length > 0) {
               const sortedJournals = [...allJournalRecords].sort((a, b) => {
-                return new Date(a.journalDate) - new Date(b.journalDate);
+                return compareCalendarDates(a.journalDate, b.journalDate);
               });
-              const firstJournalDate = new Date(sortedJournals[0].journalDate);
-              const firstJournalUTC = Date.UTC(
-                firstJournalDate.getFullYear(),
-                firstJournalDate.getMonth(),
-                firstJournalDate.getDate()
-              );
-
-              const todayUTC = Date.UTC(
-                todayStart.getFullYear(),
-                todayStart.getMonth(),
-                todayStart.getDate()
-              );
-
-              const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
-              const dayInPattern = daysSinceFirst % 7;
-
-              isCurrentDay = dayInPattern === index;
+              const daysSinceFirst = getDaysBetweenCalendarDates(sortedJournals[0].journalDate, todayStart);
+              if (daysSinceFirst !== null) {
+                const dayInPattern = daysSinceFirst % 7;
+                isCurrentDay = dayInPattern === index;
+              }
             }
 
             return (
@@ -648,6 +720,8 @@ export default function ReflectionCalendar({
             isToday={dayData.isToday}
             isFuture={dayData.isFuture}
             isPast={dayData.isPast}
+            scoreDisplay={dayData.scoreDisplay}
+            hasMultipleEntries={dayData.hasMultipleEntries}
             onPress={() => handleDayPress(dayData)}
           />
         ))}
@@ -789,11 +863,8 @@ export default function ReflectionCalendar({
               {/* Scale Review Section - Only show if review exists */}
               {selectedDate && (() => {
                 const selectedDateObj = new Date(selectedDate.year, selectedDate.month, selectedDate.dayNumber);
-                selectedDateObj.setHours(0, 0, 0, 0);
                 const reviewForDate = scaleReviews.find(review => {
-                  const reviewDate = new Date(review.time);
-                  reviewDate.setHours(0, 0, 0, 0);
-                  return reviewDate.getTime() === selectedDateObj.getTime();
+                  return isSameCalendarDay(review.time, selectedDateObj);
                 });
 
                 return reviewForDate ? (

@@ -12,23 +12,64 @@ import {
   Modal,
   TouchableWithoutFeedback,
   Animated,
-  Image,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import ScaleVisualizer from './components/ScaleVisualizer';
-import DayCard from './components/DayCard';
 import Logo from './components/Logo';
 import Button from './components/Button';
+import LocalMediaViewer from './components/LocalMediaViewer';
+import JournalScoreCard, {
+  getAttachmentMedia,
+  getDescriptionText,
+  getMediaLinks,
+  getSketchMedia,
+  getTags,
+  hasAnnotationContent,
+} from './components/JournalScoreCard';
 import colors from './constants/colors';
 import { fetchJournalRecordsByScale, fetchJournalById } from './utils/api';
 import { usePhase } from './PhaseContext';
 
+const getRecordDateValue = (record) => record?.journalDate || record?.created || record?.createdAt || null;
+
+const getRecordTimestamp = (record) => {
+  const timestamp = new Date(getRecordDateValue(record)).getTime();
+  return Number.isNaN(timestamp) ? 0 : timestamp;
+};
+
+const mergeRecordWithDetails = (record, details) => {
+  const mergedRecord = { ...record, ...details };
+
+  if (!getDescriptionText(details) && getDescriptionText(record)) {
+    mergedRecord.description = record.description;
+  }
+
+  if (getTags(details).length === 0 && getTags(record).length > 0) {
+    mergedRecord.tags = record.tags;
+  }
+
+  if (getMediaLinks(details).length === 0 && getMediaLinks(record).length > 0) {
+    mergedRecord.mediaLinks = record.mediaLinks;
+  }
+
+  if (
+    typeof details?.reportingScaleId === 'string' &&
+    record?.reportingScaleId &&
+    typeof record.reportingScaleId === 'object'
+  ) {
+    mergedRecord.reportingScaleId = record.reportingScaleId;
+  }
+
+  return mergedRecord;
+};
+
 export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, onClose }) {
   const { isPhase2Enabled } = usePhase();
+  const { width: windowWidth } = useWindowDimensions();
   const [journalRecords, setJournalRecords] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showDetailsDrawer, setShowDetailsDrawer] = useState(false);
-  const [selectedJournal, setSelectedJournal] = useState(null);
   const [journalDetails, setJournalDetails] = useState(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [slideAnim] = useState(new Animated.Value(500));
@@ -46,10 +87,27 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
     try {
       setIsLoading(true);
       const records = await fetchJournalRecordsByScale(activeScale._id);
+      const recentRecords = [...records]
+        .sort((a, b) => getRecordTimestamp(b) - getRecordTimestamp(a))
+        .slice(0, 7);
 
-      // Get last 7 records (or less if fewer exist)
-      const recentRecords = records.slice(-7);
-      setJournalRecords(recentRecords);
+      const detailedResults = await Promise.allSettled(
+        recentRecords.map(async (record) => {
+          if (!record?._id) {
+            return record;
+          }
+
+          const details = await fetchJournalById(record._id);
+          return mergeRecordWithDetails(record, details);
+        })
+      );
+
+      const mergedRecords = recentRecords.map((record, index) => {
+        const result = detailedResults[index];
+        return result?.status === 'fulfilled' ? result.value : record;
+      });
+
+      setJournalRecords(mergedRecords);
     } catch (error) {
       console.error('Error loading journal records:', error);
       setJournalRecords([]);
@@ -66,18 +124,28 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
     return `${dayNames[date.getDay()]}, ${monthNames[date.getMonth()]} ${date.getDate().toString().padStart(2, '0')}`;
   };
 
-  const handleDayCardPress = async (record) => {
+  const handleJournalCardPress = async (record) => {
     if (!isPhase2Enabled) return;
 
-    setSelectedJournal(record);
     setShowDetailsDrawer(true);
+
+    const hasLoadedDetails =
+      typeof record?.description === 'string' ||
+      Array.isArray(record?.tags) ||
+      Array.isArray(record?.mediaLinks) ||
+      !!record?.drawing;
+
+    if (hasLoadedDetails) {
+      setJournalDetails(record);
+      setIsLoadingDetails(false);
+      return;
+    }
+
+    setJournalDetails(null);
     setIsLoadingDetails(true);
 
     try {
       const details = await fetchJournalById(record._id);
-      console.log('[WeeklyScaleReview] Fetched journal details:', JSON.stringify(details, null, 2));
-      console.log('[WeeklyScaleReview] Description exists?', !!details.description);
-      console.log('[WeeklyScaleReview] Description value:', details.description);
       setJournalDetails(details);
     } catch (error) {
       console.error('Error loading journal details:', error);
@@ -94,7 +162,6 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
       useNativeDriver: true,
     }).start(() => {
       setShowDetailsDrawer(false);
-      setSelectedJournal(null);
       setJournalDetails(null);
     });
   };
@@ -139,11 +206,18 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
           />
         )}
 
+        <View style={styles.entriesIntro}>
+          <Text style={styles.entriesIntroTitle}>Recent scores and annotations</Text>
+          <Text style={styles.entriesIntroText}>
+            Your latest journal entries recorded with this reflection scale.
+          </Text>
+        </View>
+
         {/* Loading State */}
         {isLoading ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color={colors.indigo500} />
-            <Text style={styles.loadingText}>Loading journal records...</Text>
+            <Text style={styles.loadingText}>Loading scores and annotations...</Text>
           </View>
         ) : journalRecords.length === 0 ? (
           /* Zero State */
@@ -151,23 +225,43 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
             <Ionicons name="document-outline" size={48} color={colors.textTertiary} />
             <Text style={styles.zeroStateTitle}>No journal records found</Text>
             <Text style={styles.zeroStateText}>
-              Start journaling with this scale to see your mood history here
+              Start journaling with this scale to review your recent scores and annotations here
             </Text>
           </View>
         ) : (
-          /* Day Cards Grid */
-          <View style={styles.cardsGrid}>
-            {journalRecords.map((record, index) => (
-              <View key={record._id || index} style={styles.cardWrapper}>
-                <DayCard
-                  date={formatDate(record.journalDate)}
-                  value={record.reportedValue}
-                  maxValue={activeScale?.max || 10}
-                  onPress={isPhase2Enabled ? () => handleDayCardPress(record) : undefined}
-                />
+          <>
+            {journalRecords.length > 1 ? (
+              <View style={styles.swipeHint}>
+                <Ionicons name="swap-horizontal-outline" size={16} color={colors.textTertiary} />
+                <Text style={styles.swipeHintText}>Swipe to see more</Text>
               </View>
-            ))}
-          </View>
+            ) : null}
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator={false}
+              style={styles.reviewCardsContainer}
+              contentContainerStyle={styles.reviewCardsScrollContent}
+            >
+              {journalRecords.map((record, index) => {
+                return (
+                  <JournalScoreCard
+                    key={record._id || index}
+                    record={record}
+                    dateLabel={formatDate(getRecordDateValue(record))}
+                    fallbackScale={activeScale}
+                    style={[
+                      styles.reviewCard,
+                      { width: Math.max(windowWidth - 40, 0) },
+                      index === journalRecords.length - 1 ? styles.reviewCardLast : null,
+                    ]}
+                    onPress={isPhase2Enabled ? () => handleJournalCardPress(record) : undefined}
+                    footerText={isPhase2Enabled ? 'Tap to view the full journal entry' : null}
+                  />
+                );
+              })}
+            </ScrollView>
+          </>
         )}
       </ScrollView>
 
@@ -220,6 +314,13 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
                   <Text style={styles.loadingText}>Loading details...</Text>
                 </View>
               ) : journalDetails ? (
+                (() => {
+                  const detailDescription = getDescriptionText(journalDetails);
+                  const detailTags = getTags(journalDetails);
+                  const detailMediaItems = getAttachmentMedia(journalDetails);
+                  const detailSketchItems = getSketchMedia(journalDetails);
+
+                  return (
                 <>
                   {/* Reported Value */}
                   <View style={styles.detailSection}>
@@ -227,29 +328,28 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
                     <Text style={styles.detailValue}>{journalDetails.reportedValue}</Text>
                   </View>
 
-                  {/* Description */}
-                  {(() => {
-                    console.log('[WeeklyScaleReview Render] Checking description:', {
-                      exists: !!journalDetails.description,
-                      value: journalDetails.description,
-                      type: typeof journalDetails.description,
-                      length: journalDetails.description?.length
-                    });
-                    return null;
-                  })()}
-                  {journalDetails.description && journalDetails.description.trim() !== '' && (
+                  {detailDescription ? (
                     <View style={styles.detailSection}>
                       <Text style={styles.detailLabel}>Description</Text>
-                      <Text style={styles.detailText}>{journalDetails.description}</Text>
+                      <Text style={styles.detailText}>{detailDescription}</Text>
                     </View>
-                  )}
+                  ) : null}
+
+                  {!hasAnnotationContent(journalDetails) ? (
+                    <View style={styles.detailSection}>
+                      <Text style={styles.detailLabel}>Annotation</Text>
+                      <Text style={[styles.detailText, styles.detailPlaceholderText]}>
+                        No annotation added for this score.
+                      </Text>
+                    </View>
+                  ) : null}
 
                   {/* Tags */}
-                  {journalDetails.tags && journalDetails.tags.length > 0 && (
+                  {detailTags.length > 0 && (
                     <View style={styles.detailSection}>
                       <Text style={styles.detailLabel}>Tags</Text>
                       <View style={styles.tagsContainer}>
-                        {journalDetails.tags.map((tag, index) => (
+                        {detailTags.map((tag, index) => (
                           <View key={index} style={styles.tag}>
                             <Text style={styles.tagText}>{tag}</Text>
                           </View>
@@ -259,16 +359,17 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
                   )}
 
                   {/* Media */}
-                  {journalDetails.mediaLinks && journalDetails.mediaLinks.length > 0 && (
+                  {detailMediaItems.length > 0 && (
                     <View style={styles.detailSection}>
                       <Text style={styles.detailLabel}>Media</Text>
                       <View style={styles.mediaContainer}>
-                        {journalDetails.mediaLinks.map((media, index) => (
+                        {detailMediaItems.map((media, index) => (
                           <View key={index} style={styles.mediaItem}>
-                            <Image
-                              source={{ uri: media.uploadedImage }}
-                              style={styles.mediaImage}
-                              resizeMode="cover"
+                            <LocalMediaViewer
+                              mediaLink={media.mediaLink}
+                              mediaType={media.mediaType}
+                              style={styles.mediaImageContainer}
+                              imageStyle={styles.mediaImage}
                             />
                           </View>
                         ))}
@@ -277,17 +378,23 @@ export default function WeeklyScaleReviewScreen({ activeScale, onNext, onBack, o
                   )}
 
                   {/* Drawing */}
-                  {journalDetails.drawing && journalDetails.drawing.uploadedImage && (
+                  {detailSketchItems.length > 0 && (
                     <View style={styles.detailSection}>
                       <Text style={styles.detailLabel}>Drawing</Text>
-                      <Image
-                        source={{ uri: journalDetails.drawing.uploadedImage }}
-                        style={styles.drawingImage}
-                        resizeMode="contain"
-                      />
+                      {detailSketchItems.map((sketch, index) => (
+                        <LocalMediaViewer
+                          key={index}
+                          mediaLink={sketch.mediaLink}
+                          mediaType={sketch.mediaType}
+                          style={styles.drawingImage}
+                          resizeMode="contain"
+                        />
+                      ))}
                     </View>
                   )}
                 </>
+                  );
+                })()
               ) : (
                 <View style={styles.drawerZeroState}>
                   <Ionicons name="alert-circle-outline" size={48} color={colors.textTertiary} />
@@ -341,14 +448,141 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     lineHeight: 32,
   },
-  cardsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
+  entriesIntro: {
     marginTop: 16,
   },
-  cardWrapper: {
-    width: '48%',
+  entriesIntroTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  entriesIntroText: {
+    marginTop: 6,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.textSecondary,
+  },
+  swipeHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+    gap: 6,
+  },
+  swipeHintText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.textTertiary,
+  },
+  reviewCardsContainer: {
+    marginTop: 16,
+  },
+  reviewCardsScrollContent: {
+    paddingVertical: 4,
+  },
+  reviewCard: {
+    backgroundColor: colors.white,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.gray200,
+    padding: 16,
+    marginRight: 12,
+    shadowColor: colors.black,
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  reviewCardLast: {
+    marginRight: 4,
+  },
+  reviewCardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  reviewDateText: {
+    flex: 1,
+    marginRight: 12,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textTertiary,
+  },
+  scoreBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.primaryLight,
+  },
+  scoreBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  reviewScaleSection: {
+    marginTop: 14,
+  },
+  reviewAnnotationSection: {
+    marginTop: 14,
+  },
+  reviewAnnotationLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: colors.textLight,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  reviewAnnotationText: {
+    marginTop: 8,
+    fontSize: 15,
+    lineHeight: 22,
+    color: colors.textPrimary,
+  },
+  reviewPlaceholderText: {
+    color: colors.textTertiary,
+  },
+  reviewTagsContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 10,
+  },
+  reviewTagChip: {
+    marginRight: 8,
+    marginBottom: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.gray100,
+  },
+  reviewTagText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  reviewSupplementRow: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  reviewSupplementText: {
+    marginLeft: 6,
+    fontSize: 13,
+    color: colors.textSecondary,
+    fontWeight: '500',
+  },
+  reviewCardFooter: {
+    marginTop: 16,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  reviewCardFooterText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
   },
   loadingContainer: {
     flex: 1,
@@ -469,6 +703,9 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     color: colors.textPrimary,
   },
+  detailPlaceholderText: {
+    color: colors.textTertiary,
+  },
   tagsContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -496,6 +733,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
     backgroundColor: colors.gray100,
+  },
+  mediaImageContainer: {
+    width: '100%',
+    height: '100%',
   },
   mediaImage: {
     width: '100%',

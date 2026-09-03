@@ -26,7 +26,7 @@ const ITEM_WIDTH = 140;
 
 export default function MoodJournalScreen({ activeScale, initialValue, onNext, onBack, onClose, isSubmitting = false }) {
   // Use active scale values or fallback to defaults
-  const MIN_VALUE = activeScale?.min ?? 0;
+  const MIN_VALUE = activeScale?.min ?? 1;
   const MAX_VALUE = activeScale?.max ?? 10;
   const STEP = activeScale?.interval ?? 1;
 
@@ -172,7 +172,7 @@ export default function MoodJournalScreen({ activeScale, initialValue, onNext, o
 
       {/* Main Content */}
       <View style={styles.content}>
-        <Text style={styles.question}>How are you feeling{'\n'}today?</Text>
+        <Text style={styles.question}>How are you feeling{'\n'}right now?</Text>
 
         {/* Slider */}
         <View style={styles.sliderContainer}>

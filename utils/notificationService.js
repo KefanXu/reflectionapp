@@ -1,8 +1,11 @@
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { Platform, Alert, Linking } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Configure notification behavior
+const JOURNAL_REMINDER_CHANNEL_ID = 'journal-reminders';
+const JOURNAL_REMINDER_CHANNEL_NAME = 'Journal Reminders';
+const EXACT_ALARM_PROMPT_KEY = '@exact_alarm_prompt_last_shown';
+
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowAlert: true,
@@ -11,12 +14,137 @@ Notifications.setNotificationHandler({
   }),
 });
 
+let hasPromptedExactAlarmThisSession = false;
+
+const getTriggerChannelConfig = () => (
+  Platform.OS === 'android'
+    ? { channelId: JOURNAL_REMINDER_CHANNEL_ID }
+    : {}
+);
+
+const getAndroidContentExtras = () => (
+  Platform.OS === 'android'
+    ? { priority: Notifications.AndroidNotificationPriority.HIGH }
+    : {}
+);
+
+const ensureAndroidNotificationChannel = async () => {
+  if (Platform.OS !== 'android') {
+    return;
+  }
+
+  await Notifications.setNotificationChannelAsync(JOURNAL_REMINDER_CHANNEL_ID, {
+    name: JOURNAL_REMINDER_CHANNEL_NAME,
+    importance: Notifications.AndroidImportance.MAX,
+    vibrationPattern: [0, 250, 250, 250],
+    lightColor: '#5B7FE8',
+    sound: 'default',
+    enableVibrate: true,
+    enableLights: true,
+  });
+};
+
+/**
+ * On Android 12+, SCHEDULE_EXACT_ALARM may be denied by default (especially
+ * Android 14+). Without it, AlarmManager falls back to inexact scheduling
+ * and notifications can be delayed by minutes or hours. This helper checks
+ * the runtime permission and shows a one-time-per-session prompt directing
+ * the user to Settings so they can grant it.
+ */
+const promptForExactAlarmsIfNeeded = async () => {
+  if (Platform.OS !== 'android' || hasPromptedExactAlarmThisSession) {
+    return;
+  }
+
+  try {
+    const permissions = await Notifications.getPermissionsAsync();
+    const canScheduleExact = permissions?.android?.canScheduleExactNotifications;
+
+    if (canScheduleExact !== false) {
+      console.log('[Notifications] Exact alarm permission is granted');
+      return;
+    }
+
+    console.log('[Notifications] Exact alarm permission NOT granted — notifications may be delayed');
+
+    const lastPrompt = await AsyncStorage.getItem(EXACT_ALARM_PROMPT_KEY);
+    if (lastPrompt) {
+      const daysSince = (Date.now() - Number(lastPrompt)) / (1000 * 60 * 60 * 24);
+      if (daysSince < 7) {
+        console.log('[Notifications] Suppressing exact-alarm prompt (last shown', daysSince.toFixed(1), 'days ago)');
+        return;
+      }
+    }
+
+    hasPromptedExactAlarmThisSession = true;
+    await AsyncStorage.setItem(EXACT_ALARM_PROMPT_KEY, String(Date.now()));
+
+    Alert.alert(
+      'Enable Exact Reminders',
+      'To receive journal reminders on time, please enable "Alarms & reminders" for this app in your device settings.\n\nWithout this, reminders may be delayed.',
+      [
+        { text: 'Later', style: 'cancel' },
+        {
+          text: 'Open Settings',
+          onPress: async () => {
+            try {
+              await Linking.sendIntent('android.settings.REQUEST_SCHEDULE_EXACT_ALARM');
+            } catch {
+              Linking.openSettings();
+            }
+          },
+        },
+      ],
+    );
+  } catch (error) {
+    console.error('[Notifications] Error checking exact alarm permission:', error);
+  }
+};
+
+const normalizeReminderTime = (reminderTime) => {
+  const hour = Number(reminderTime?.hour);
+  const minute = Number(reminderTime?.minute);
+
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+    return null;
+  }
+
+  if (!Number.isInteger(minute) || minute < 0 || minute > 59) {
+    return null;
+  }
+
+  return { hour, minute };
+};
+
+const buildDailyTrigger = (hour, minute) => ({
+  type: Notifications.SchedulableTriggerInputTypes.DAILY,
+  hour,
+  minute,
+  ...getTriggerChannelConfig(),
+});
+
+const buildWeeklyTrigger = (weekday, hour, minute) => ({
+  type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
+  weekday,
+  hour,
+  minute,
+  ...getTriggerChannelConfig(),
+});
+
+const buildDateTrigger = (date) => ({
+  type: Notifications.SchedulableTriggerInputTypes.DATE,
+  date,
+  ...getTriggerChannelConfig(),
+});
+
 /**
  * Request notification permissions
  * @returns {Promise<boolean>} - True if permission granted
  */
 export const requestNotificationPermissions = async () => {
   try {
+    await ensureAndroidNotificationChannel();
+
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
@@ -30,16 +158,9 @@ export const requestNotificationPermissions = async () => {
       return false;
     }
 
-    // For Android, set up notification channel
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('journal-reminders', {
-        name: 'Journal Reminders',
-        importance: Notifications.AndroidImportance.HIGH,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#5B7FE8',
-        sound: 'default',
-      });
-    }
+    // On Android 12+, exact alarm permission may be denied by default.
+    // Prompt the user to enable it so notifications fire on time.
+    await promptForExactAlarmsIfNeeded();
 
     return true;
   } catch (error) {
@@ -57,6 +178,8 @@ export const requestNotificationPermissions = async () => {
  */
 export const scheduleJournalReminders = async (preferences) => {
   try {
+    await ensureAndroidNotificationChannel();
+
     // Cancel only journal reminder notifications (not reflection day reminders)
     const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
     const journalReminderNotifications = allNotifications.filter(
@@ -74,7 +197,13 @@ export const scheduleJournalReminders = async (preferences) => {
       return;
     }
 
-    const { hour, minute } = preferences.reminderTime;
+    const normalizedReminderTime = normalizeReminderTime(preferences.reminderTime);
+    if (!normalizedReminderTime) {
+      console.log('Invalid reminder time, skipping notification scheduling');
+      return;
+    }
+
+    const { hour, minute } = normalizedReminderTime;
     const { journalFrequency, customFrequency } = preferences;
 
     console.log('Scheduling journal reminders:', {
@@ -88,12 +217,31 @@ export const scheduleJournalReminders = async (preferences) => {
 
     switch (journalFrequency) {
       case 'daily':
-        scheduleDays = [0, 1, 2, 3, 4, 5, 6]; // All days
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Time to journal 🌟',
+            body: 'Record your mood and thoughts for today',
+            sound: 'default',
+            ...getAndroidContentExtras(),
+            data: { type: 'journal-reminder' },
+          },
+          trigger: buildDailyTrigger(hour, minute),
+        });
+        console.log(`Scheduled daily notification at ${hour}:${minute}`);
         break;
 
       case 'twice-daily':
-        // Schedule for all days, but we'll add two times per day
-        scheduleDays = [0, 1, 2, 3, 4, 5, 6];
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: 'Time to journal 🌟',
+            body: 'Record your mood and thoughts for today',
+            sound: 'default',
+            ...getAndroidContentExtras(),
+            data: { type: 'journal-reminder' },
+          },
+          trigger: buildDailyTrigger(hour, minute),
+        });
+        console.log(`Scheduled first daily notification at ${hour}:${minute}`);
         break;
 
       case 'weekly':
@@ -109,56 +257,37 @@ export const scheduleJournalReminders = async (preferences) => {
         return;
     }
 
-    // Schedule notifications for each day
     for (const dayOfWeek of scheduleDays) {
-      const trigger = {
-        type: 'calendar',
-        hour,
-        minute,
-        weekday: dayOfWeek + 1, // expo-notifications uses 1-7 (Sunday = 1)
-        repeats: true,
-        channelId: Platform.OS === 'android' ? 'journal-reminders' : undefined,
-      };
-
       await Notifications.scheduleNotificationAsync({
         content: {
           title: 'Time to journal 🌟',
           body: 'Record your mood and thoughts for today',
           sound: 'default',
+          ...getAndroidContentExtras(),
           data: { type: 'journal-reminder' },
         },
-        trigger,
+        trigger: buildWeeklyTrigger(dayOfWeek + 1, hour, minute), // Sunday = 1
       });
 
-      console.log(`Scheduled notification for day ${dayOfWeek} at ${hour}:${minute}`);
+      console.log(`Scheduled weekly notification for day ${dayOfWeek} at ${hour}:${minute}`);
     }
 
-    // If twice-daily, schedule a second notification 12 hours later
+    // If twice-daily, schedule a second daily notification 12 hours later.
     if (journalFrequency === 'twice-daily') {
       const secondHour = (hour + 12) % 24;
 
-      for (const dayOfWeek of scheduleDays) {
-        const trigger = {
-          type: 'calendar',
-          hour: secondHour,
-          minute,
-          weekday: dayOfWeek + 1,
-          repeats: true,
-          channelId: Platform.OS === 'android' ? 'journal-reminders' : undefined,
-        };
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: 'Time for your second journal entry 🌟',
+          body: 'Check in with yourself and record your mood',
+          sound: 'default',
+          ...getAndroidContentExtras(),
+          data: { type: 'journal-reminder' },
+        },
+        trigger: buildDailyTrigger(secondHour, minute),
+      });
 
-        await Notifications.scheduleNotificationAsync({
-          content: {
-            title: 'Time for your second journal entry 🌟',
-            body: 'Check in with yourself and record your mood',
-            sound: 'default',
-            data: { type: 'journal-reminder' },
-          },
-          trigger,
-        });
-
-        console.log(`Scheduled second notification for day ${dayOfWeek} at ${secondHour}:${minute}`);
-      }
+      console.log(`Scheduled second daily notification at ${secondHour}:${minute}`);
     }
 
     // Log all scheduled notifications for debugging
@@ -326,6 +455,8 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
   isSchedulingReflectionDays = true;
 
   try {
+    await ensureAndroidNotificationChannel();
+
     // First, dismiss any already-delivered reflection day notifications from notification center
     const deliveredNotifications = await Notifications.getPresentedNotificationsAsync();
     const deliveredReflectionNotifs = deliveredNotifications.filter(
@@ -344,7 +475,19 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
     // Check when we last scheduled and if reminder time changed
     const lastScheduledStr = await AsyncStorage.getItem(LAST_SCHEDULED_KEY);
     const lastReminderTimeStr = await AsyncStorage.getItem(LAST_REMINDER_TIME_KEY);
-    const currentReminderTimeStr = `${reminderTime.hour}:${reminderTime.minute}`;
+
+    if (!reminderTime || reminderTime.hour === undefined || reminderTime.minute === undefined) {
+      console.log('[Notifications] No reminder time set, cannot schedule reflection day reminders');
+      return;
+    }
+
+    const normalizedReminderTime = normalizeReminderTime(reminderTime);
+    if (!normalizedReminderTime) {
+      console.log('[Notifications] Invalid reminder time, cannot schedule reflection day reminders');
+      return;
+    }
+
+    const currentReminderTimeStr = `${normalizedReminderTime.hour}:${normalizedReminderTime.minute}`;
 
     const now = new Date();
     const lastScheduled = lastScheduledStr ? new Date(lastScheduledStr) : null;
@@ -355,14 +498,26 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
     console.log(`[Notifications] Last reminder time: ${lastReminderTimeStr || 'never'}`);
     console.log(`[Notifications] Current reminder time: ${currentReminderTimeStr}`);
 
+    const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
+    const reflectionDayNotifications = allNotifications.filter(
+      notification => notification.content?.data?.type === 'reflection-day-reminder'
+    );
+    const nowTime = now.getTime();
+    const pendingReflectionDayNotifications = reflectionDayNotifications.filter(notification => {
+      const triggerDate = notification.trigger?.date ? new Date(notification.trigger.date) : null;
+      return !triggerDate || triggerDate.getTime() > nowTime;
+    });
+
     // Only reschedule if:
     // 1. Never scheduled before, OR
     // 2. Reminder time changed, OR
     // 3. It's been more than 7 days (to refresh the rolling 4-week window)
+    // 4. Android no longer has pending reflection reminders despite saved metadata
     const reminderTimeChanged = lastReminderTimeStr !== currentReminderTimeStr;
     const needsRefresh = daysSinceLastScheduled > 7;
+    const hasPendingReflectionNotifications = pendingReflectionDayNotifications.length > 0;
 
-    if (!reminderTimeChanged && !needsRefresh && lastScheduled) {
+    if (!reminderTimeChanged && !needsRefresh && lastScheduled && hasPendingReflectionNotifications) {
       console.log('[Notifications] Reflection day notifications already scheduled recently, skipping');
       return;
     }
@@ -371,16 +526,13 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
       console.log('[Notifications] Reminder time changed - rescheduling');
     } else if (needsRefresh) {
       console.log('[Notifications] Been more than 7 days - refreshing notifications');
+    } else if (lastScheduled && !hasPendingReflectionNotifications) {
+      console.log('[Notifications] Saved schedule metadata found but no pending reflection reminders - rescheduling');
     } else {
       console.log('[Notifications] First time scheduling');
     }
 
     // Cancel all existing reflection day notifications before rescheduling
-    const allNotifications = await Notifications.getAllScheduledNotificationsAsync();
-    const reflectionDayNotifications = allNotifications.filter(
-      notification => notification.content?.data?.type === 'reflection-day-reminder'
-    );
-
     console.log(`[Notifications] Found ${reflectionDayNotifications.length} existing reflection day notifications`);
 
     if (reflectionDayNotifications.length > 0) {
@@ -394,11 +546,6 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
 
     if (!allJournalRecords || allJournalRecords.length === 0) {
       console.log('[Notifications] No journal records found, cannot schedule reflection day reminders');
-      return;
-    }
-
-    if (!reminderTime || reminderTime.hour === undefined || reminderTime.minute === undefined) {
-      console.log('[Notifications] No reminder time set, cannot schedule reflection day reminders');
       return;
     }
 
@@ -444,7 +591,7 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
       // Calculate reflection date properly by adding days to the first reflection date
       const reflectionDate = new Date(firstReflectionDate.getTime());
       reflectionDate.setDate(reflectionDate.getDate() + (i * 7));
-      reflectionDate.setHours(reminderTime.hour, reminderTime.minute, 0, 0);
+      reflectionDate.setHours(normalizedReminderTime.hour, normalizedReminderTime.minute, 0, 0);
 
       const daysDiff = (reflectionDate - currentTime) / (1000 * 60 * 60 * 24);
 
@@ -455,15 +602,13 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
             title: 'Reflection Day! 🌟',
             body: 'Today is your reflection day. Take time to review your progress.',
             sound: 'default',
+            ...getAndroidContentExtras(),
             data: {
               type: 'reflection-day-reminder',
               reflectionDate: reflectionDate.toISOString(),
             },
           },
-          trigger: {
-            date: reflectionDate,
-            channelId: Platform.OS === 'android' ? 'journal-reminders' : undefined,
-          },
+          trigger: buildDateTrigger(reflectionDate),
         });
 
         console.log(`[Notifications] ✓ Scheduled #${scheduledCount + 1} for ${reflectionDate.toLocaleDateString()} at ${reflectionDate.toLocaleTimeString()} (${daysDiff.toFixed(1)} days from now)`);
@@ -476,9 +621,19 @@ export const scheduleReflectionDayReminders = async (allJournalRecords, reminder
 
     console.log(`[Notifications] Successfully scheduled ${scheduledCount} reflection day reminders:`, scheduledDates);
 
+    if (scheduledCount === 0) {
+      await AsyncStorage.removeItem(LAST_SCHEDULED_KEY);
+      await AsyncStorage.removeItem(LAST_REMINDER_TIME_KEY);
+      console.log('[Notifications] No future reflection day reminders were scheduled; cleared scheduling metadata');
+      return;
+    }
+
     // Save the scheduling timestamp and reminder time
     await AsyncStorage.setItem(LAST_SCHEDULED_KEY, new Date().toISOString());
-    await AsyncStorage.setItem(LAST_REMINDER_TIME_KEY, `${reminderTime.hour}:${reminderTime.minute}`);
+    await AsyncStorage.setItem(
+      LAST_REMINDER_TIME_KEY,
+      `${normalizedReminderTime.hour}:${normalizedReminderTime.minute}`
+    );
     console.log('[Notifications] Saved scheduling metadata to prevent duplicate scheduling');
   } catch (error) {
     console.error('[Notifications] Error scheduling reflection day reminders:', error);

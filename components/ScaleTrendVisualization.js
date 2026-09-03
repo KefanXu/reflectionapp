@@ -3,6 +3,23 @@ import { StyleSheet, View, ScrollView, Text } from 'react-native';
 import { colors } from '../constants/colors';
 
 const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
+  const formatScoreValue = (value) => {
+    if (typeof value !== 'number') {
+      const numericValue = Number(value);
+      if (!Number.isFinite(numericValue)) {
+        return '--';
+      }
+
+      return Number.isInteger(numericValue)
+        ? String(numericValue)
+        : Number(numericValue.toFixed(1)).toString();
+    }
+
+    return Number.isInteger(value)
+      ? String(value)
+      : Number(value.toFixed(1)).toString();
+  };
+
   // Transform API data to visualization format
   const transformData = (records) => {
     if (!records || !Array.isArray(records) || records.length === 0) {
@@ -20,7 +37,6 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
           min = record.reportingScaleId.min;
           max = record.reportingScaleId.max;
         } else {
-          // If scale is not populated, we can't display it
           console.log('[ScaleTrend] Record missing populated scale:', record._id);
           return null;
         }
@@ -31,6 +47,7 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
           max,
           reportedValue: record.reportedValue,
           date: record.journalDate,
+          scoreScaleLabel: `${formatScoreValue(record.reportedValue)}/${formatScoreValue(max)}`,
         };
       })
       .filter(item => item !== null) // Remove items without scale data
@@ -41,39 +58,58 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
   };
 
   const sourceData = transformData(data);
-  // Take only the last maxItems entries (most recent) and reverse to show oldest to newest (left to right)
-  const displayData = sourceData.slice(0, maxItems).reverse();
+  // Keep the most recent entry on the left and allow horizontal scrolling for older history.
+  const displayData = sourceData;
+  const shouldEnableScroll = sourceData.length > maxItems;
   console.log('[ScaleTrend] Displaying', displayData.length, 'items');
 
   // Constants for visualization
   const ITEM_SPACING = 12; // Horizontal spacing between items
-  const MAX_LINE_HEIGHT = 80; // Maximum height for the largest range
-  const MIN_LINE_HEIGHT = 24; // Minimum height for the smallest range
+  const MAX_LINE_HEIGHT = 80; // Maximum height for the largest scale
   const DOT_SIZE = 12;
   const LINE_WIDTH = 3;
-  const LABEL_HEIGHT = 24; // Space reserved for date label
 
-  // Find the maximum range in the data to normalize line heights
-  const maxRange = Math.max(...displayData.map(item => item.max - item.min));
+  // Find the largest scale maximum so every line height stays proportional.
+  const maxScaleValue = Math.max(
+    ...displayData.map((item) => {
+      const numericMax = Number(item.max);
+      return Number.isFinite(numericMax) ? numericMax : 0;
+    }),
+    1
+  );
 
-  // Calculate the line height based on the scale range
-  const calculateLineHeight = (min, max) => {
-    const range = max - min;
-    const calculatedHeight = (range / maxRange) * MAX_LINE_HEIGHT;
-    // Ensure line height is at least MIN_LINE_HEIGHT
-    return Math.max(MIN_LINE_HEIGHT, calculatedHeight);
+  // Calculate the line height from the scale maximum so 10 is exactly 2x 5.
+  const calculateLineHeight = (max) => {
+    const numericMax = Number(max);
+
+    if (!Number.isFinite(numericMax) || numericMax <= 0) {
+      return 0;
+    }
+
+    return (numericMax / maxScaleValue) * MAX_LINE_HEIGHT;
+  };
+
+  const getNormalizedProgress = (max, reportedValue) => {
+    const numericMax = Number(max);
+    const numericReportedValue = Number(reportedValue);
+
+    if (!Number.isFinite(numericMax) || numericMax <= 0) {
+      return 0;
+    }
+
+    const clampedValue = Number.isFinite(numericReportedValue)
+      ? Math.max(0, Math.min(numericMax, numericReportedValue))
+      : 0;
+
+    return clampedValue / numericMax;
   };
 
   // Calculate the position of the dot on the vertical line
-  const calculateDotPosition = (min, max, reportedValue, lineHeight) => {
-    const range = max - min;
-    // Clamp the reported value to be within the scale range
-    const clampedValue = Math.max(min, Math.min(max, reportedValue));
-    const valueFromMin = clampedValue - min;
+  const calculateDotPosition = (normalizedProgress, lineHeight) => {
+    const position = lineHeight - normalizedProgress * lineHeight;
+
     // Position from top (inverted because higher values should be at the top)
     // This returns the position of the CENTER of the dot
-    const position = lineHeight - (valueFromMin / range) * lineHeight;
-
     // Clamp the position so the dot doesn't overflow the line
     // The dot extends DOT_SIZE/2 above and below its center position
     const halfDot = DOT_SIZE / 2;
@@ -83,32 +119,44 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
     return Math.max(minPosition, Math.min(maxPosition, position));
   };
 
-  const renderScaleItem = (item, index) => {
-    const lineHeight = calculateLineHeight(item.min, item.max);
-    const dotPositionOnLine = calculateDotPosition(item.min, item.max, item.reportedValue, lineHeight);
+  const calculateLineOffset = (normalizedProgress, lineHeight, dotPositionOnLine) => {
+    const desiredDotCenter = MAX_LINE_HEIGHT - normalizedProgress * MAX_LINE_HEIGHT;
+    const offset = desiredDotCenter - dotPositionOnLine;
 
-    // The line is centered in the container, so we need to offset the dot position
-    // by the gap between the container top and where the line actually starts
-    const lineOffsetFromTop = (MAX_LINE_HEIGHT - lineHeight) / 2;
-    const dotCenterPosition = lineOffsetFromTop + dotPositionOnLine;
+    return Math.max(0, Math.min(MAX_LINE_HEIGHT - lineHeight, offset));
+  };
+
+  const renderScaleItem = (item, index) => {
+    const lineHeight = calculateLineHeight(item.max);
+    const normalizedProgress = getNormalizedProgress(item.max, item.reportedValue);
+    const dotPositionOnLine = calculateDotPosition(normalizedProgress, lineHeight);
+    const lineOffset = calculateLineOffset(normalizedProgress, lineHeight, dotPositionOnLine);
 
     return (
-      <View key={item.id} style={[styles.itemContainer, { marginLeft: index === 0 ? 5 : ITEM_SPACING, minWidth: 30 }]}>
+      <View key={item.id} style={[styles.itemContainer, { marginLeft: index === 0 ? 5 : ITEM_SPACING, minWidth: 44 }]}>
+        <View style={styles.valuePill}>
+          <Text style={styles.valueLabel} numberOfLines={1}>
+            {item.scoreScaleLabel}
+          </Text>
+        </View>
+
         {/* Vertical line representing the range */}
         <View style={[styles.lineContainer, { height: MAX_LINE_HEIGHT }]}>
-          <View style={[styles.verticalLine, { height: lineHeight, width: LINE_WIDTH }]} />
+          <View style={[styles.lineTrack, { height: lineHeight, marginTop: lineOffset }]}>
+            <View style={[styles.verticalLine, { height: lineHeight, width: LINE_WIDTH }]} />
 
-          {/* Dot representing the reported value */}
-          <View
-            style={[
-              styles.dot,
-              {
-                width: DOT_SIZE,
-                height: DOT_SIZE,
-                top: dotCenterPosition - DOT_SIZE / 2
-              }
-            ]}
-          />
+            {/* Dot representing the reported value on the actual line */}
+            <View
+              style={[
+                styles.dot,
+                {
+                  width: DOT_SIZE,
+                  height: DOT_SIZE,
+                  top: dotPositionOnLine - DOT_SIZE / 2,
+                }
+              ]}
+            />
+          </View>
         </View>
 
         {/* Date label aligned at bottom */}
@@ -129,6 +177,7 @@ const ScaleTrendVisualization = ({ data, maxItems = 7 }) => {
       <View style={styles.visualizationWrapper}>
         <ScrollView
           horizontal
+          scrollEnabled={shouldEnableScroll}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >
@@ -160,13 +209,35 @@ const styles = StyleSheet.create({
   itemContainer: {
     alignItems: 'center',
     justifyContent: 'flex-start',
-    height: 120,
+    height: 148,
+  },
+  valuePill: {
+    backgroundColor: colors.white,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    minWidth: 24,
+    marginBottom: 8,
+  },
+  valueLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
+    textAlign: 'center',
   },
   lineContainer: {
     position: 'relative',
     alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  lineTrack: {
+    position: 'relative',
+    alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
   },
   dateLabelContainer: {
     height: 24,

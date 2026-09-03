@@ -34,13 +34,14 @@ import AccountSettingsScreen from './AccountSettingsScreen';
 import Logo from './components/Logo';
 import ScaleVisualizer from './components/ScaleVisualizer';
 import ScaleTrendVisualization from './components/ScaleTrendVisualization';
-import NormalizedValueVisualization from './components/NormalizedValueVisualization';
+import JournalScoreCardGallery from './components/JournalScoreCardGallery';
 import ReflectionCalendar from './components/ReflectionCalendar';
 import Button from './components/Button';
 import DashboardOnboarding, { useDashboardOnboarding } from './components/DashboardOnboarding';
 import colors from './constants/colors';
 import calendarData from './data/calendarData.json';
-import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById, fetchAllJournalRecords, fetchScaleRecords, createScaleReview, updateScaleReview, fetchJournalById } from './utils/api';
+import { fetchMonthJournals, createJournalEntry, updateJournalEntry, fetchScaleReviews, fetchActiveScale, fetchScaleById, fetchAllJournalRecords, fetchScaleRecords, createScaleReview, updateScaleReview, fetchJournalById, normalizeJournalRecord } from './utils/api';
+import { compareCalendarDates, getCalendarDateParts, isSameCalendarDay } from './utils/dateUtils';
 import { requestNotificationPermissions, scheduleJournalReminders, scheduleReflectionDayReminders, cleanupNotifications, debugScheduledNotifications } from './utils/notificationService';
 
 export default function DashboardScreen() {
@@ -64,6 +65,7 @@ export default function DashboardScreen() {
   const [showCreateScale, setShowCreateScale] = useState(false);
   const [showAccountSettings, setShowAccountSettings] = useState(false);
   const [createScaleSource, setCreateScaleSource] = useState(null); // Track where create scale was opened from
+  const [changeScaleSource, setChangeScaleSource] = useState(null); // Track where the scale list was opened from
   const [weeklyReviewAnswers, setWeeklyReviewAnswers] = useState({
     question1: null,
     question2: null,
@@ -170,6 +172,11 @@ export default function DashboardScreen() {
     }
 
     const setupReflectionDayNotifications = async () => {
+      if (!isPhase2Enabled) {
+        console.log('[Notifications] Phase 2 disabled, skipping reflection day reminders');
+        return;
+      }
+
       if (!user || !user.preferences || !user.preferences.reminderTime) {
         console.log('[Notifications] No user preferences or reminder time available');
         return;
@@ -202,7 +209,7 @@ export default function DashboardScreen() {
     };
 
     setupReflectionDayNotifications();
-  }, [cleanupComplete, allJournalRecords, user?.preferences?.reminderTime]);
+  }, [cleanupComplete, isPhase2Enabled, allJournalRecords, user?.preferences?.reminderTime]);
 
   // Load active reflection scale
   const loadActiveScale = async (forceRefresh = false) => {
@@ -373,6 +380,29 @@ export default function DashboardScreen() {
     }
   };
 
+  const mergeJournalRecordIntoState = (record) => {
+    const normalizedRecord = normalizeJournalRecord(record);
+
+    if (!normalizedRecord?._id) {
+      return;
+    }
+
+    setAllJournalRecords(prevRecords => {
+      const withoutRecord = prevRecords.filter(item => item._id !== normalizedRecord._id);
+      return [...withoutRecord, normalizedRecord].sort((a, b) => compareCalendarDates(a.journalDate, b.journalDate));
+    });
+
+    const journalParts = getCalendarDateParts(normalizedRecord.journalDate);
+    if (!journalParts || journalParts.year !== currentDisplayMonth.year || journalParts.month + 1 !== currentDisplayMonth.month) {
+      return;
+    }
+
+    setJournalRecords(prevRecords => {
+      const withoutRecord = prevRecords.filter(item => item._id !== normalizedRecord._id);
+      return [...withoutRecord, normalizedRecord].sort((a, b) => compareCalendarDates(a.journalDate, b.journalDate));
+    });
+  };
+
   // Handler for calendar month change
   const handleCalendarMonthChange = (year, month) => {
     console.log('Calendar month changed to:', year, month);
@@ -413,60 +443,75 @@ export default function DashboardScreen() {
   // Check if today's journal exists
   const hasTodayJournal = () => {
     const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
     console.log('[Dashboard] Checking if today has journal. Today:', today.toDateString());
     console.log('[Dashboard] journalRecords:', journalRecords.length, 'records');
     journalRecords.forEach(record => {
-      const journalDate = new Date(record.journalDate);
-      console.log('[Dashboard] Record journalDate:', journalDate.toDateString());
+      console.log('[Dashboard] Record journalDate:', record.journalDate);
     });
 
     const hasJournal = journalRecords.some(record => {
-      const journalDate = new Date(record.journalDate);
-      journalDate.setHours(0, 0, 0, 0);
-      return journalDate.getTime() === today.getTime();
+      return isSameCalendarDay(record.journalDate, today);
     });
 
     console.log('[Dashboard] hasTodayJournal:', hasJournal);
     return hasJournal;
   };
 
-  // Check if today is a scheduled review day (every 7 days from first journal)
-  const isTodayReviewDay = () => {
+  // Match the calendar's UTC-normalized reflection-day calculation.
+  const getDaysUntilReflection = () => {
     if (!allJournalRecords || allJournalRecords.length === 0) {
-      return false;
+      return null;
     }
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    try {
+      const sortedJournals = [...allJournalRecords].sort((a, b) => {
+        return compareCalendarDates(a.journalDate, b.journalDate);
+      });
 
-    // Find the first journal entry ever
-    const sortedJournals = [...allJournalRecords].sort((a, b) => {
-      return new Date(a.created || a.createdAt) - new Date(b.created || b.createdAt);
-    });
+      const firstJournalParts = getCalendarDateParts(sortedJournals[0].journalDate);
+      if (!firstJournalParts) {
+        return null;
+      }
 
-    const firstJournalDate = new Date(sortedJournals[0].created || sortedJournals[0].createdAt);
-    firstJournalDate.setHours(0, 0, 0, 0);
+      const firstJournalUTC = Date.UTC(
+        firstJournalParts.year,
+        firstJournalParts.month,
+        firstJournalParts.day
+      );
 
-    // Check if today is a multiple of 7 days from first journal
-    const dayInMs = 24 * 60 * 60 * 1000;
-    const daysSinceFirst = Math.floor((today.getTime() - firstJournalDate.getTime()) / dayInMs);
+      const today = new Date();
+      const todayUTC = Date.UTC(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate()
+      );
 
-    // First review is 7 days after first journal, then every 7 days
-    return daysSinceFirst > 0 && (daysSinceFirst % 7 === 0);
+      const daysSinceFirst = Math.floor((todayUTC - firstJournalUTC) / (24 * 60 * 60 * 1000));
+      const dayInPattern = daysSinceFirst % 7;
+
+      if (daysSinceFirst < 6) {
+        return 6 - daysSinceFirst;
+      }
+
+      return dayInPattern === 6 ? 0 : 6 - dayInPattern;
+    } catch (error) {
+      console.error('[Dashboard] Error calculating reflection day:', error);
+      return null;
+    }
   };
 
   // Check if today's scale review exists
-  const hasTodayScaleReview = () => {
+  const getTodayScaleReview = () => {
     const today = new Date();
-    today.setHours(0, 0, 0, 0);
 
-    return scaleReviews.some(review => {
-      const reviewDate = new Date(review.time);
-      reviewDate.setHours(0, 0, 0, 0);
-      return reviewDate.getTime() === today.getTime();
-    });
+    return scaleReviews.find(review => {
+      return isSameCalendarDay(review.time, today);
+    }) || null;
+  };
+
+  const hasTodayScaleReview = () => {
+    return !!getTodayScaleReview();
   };
 
   // Format date for todo display
@@ -478,23 +523,12 @@ export default function DashboardScreen() {
   // Generate dynamic todo tasks
   const getTodoTasks = () => {
     const tasks = [];
-    const today = new Date();
-
-    // Show "Review your reflection scale" if today is a scheduled review day AND review doesn't exist
-    if (isTodayReviewDay() && !hasTodayScaleReview()) {
-      tasks.push({
-        id: 1,
-        date: formatDate(today),
-        task: 'Review your reflection scale',
-        action: 'weeklyReview',
-      });
-    }
 
     // Show "Journal your mood" if today's journal doesn't exist
     if (!hasTodayJournal()) {
       tasks.push({
-        id: 2,
-        date: formatDate(today),
+        id: 1,
+        date: formatDate(new Date()),
         task: 'Journal your mood',
         action: 'journalMood',
       });
@@ -503,12 +537,14 @@ export default function DashboardScreen() {
     return tasks;
   };
 
+  const shouldShowReviewScaleTodoButton = getDaysUntilReflection() === 0 && !hasTodayScaleReview();
   const todoTasks = getTodoTasks();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   // Refs for onboarding spotlight
+  const addEntryRef = useRef(null);
   const calendarRef = useRef(null);
   const trendsRef = useRef(null);
   const scalesRef = useRef(null);
@@ -589,6 +625,12 @@ export default function DashboardScreen() {
         console.log('Mood journal saved successfully:', result);
       }
 
+      mergeJournalRecordIntoState({
+        ...journalEntry,
+        ...result,
+        _id: result?._id || result?.id || editingJournalId,
+      });
+
       // Clear edit state and selected date
       setEditingJournalId(null);
       setEditingJournalData(null);
@@ -599,9 +641,9 @@ export default function DashboardScreen() {
 
       // Reload month data in the background to update UI (includes journals and scale reviews)
       // Cache was already invalidated by the API call, so this will fetch fresh data
-      loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
+      loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, true);
       // Reload all journal records for trend visualizations
-      loadAllJournalRecords(false);
+      loadAllJournalRecords(true);
     } catch (error) {
       console.error('Error saving mood journal:', error);
 
@@ -695,6 +737,7 @@ export default function DashboardScreen() {
 
   const handleMoodDetailsNext = (data) => {
     setMoodData(data);
+    mergeJournalRecordIntoState(data.journal);
     // Journal was already submitted by MoodDetailsScreen (with media support).
     // Do NOT call handleSubmitMoodJournal here — that would create a duplicate entry.
     setEditingJournalId(null);
@@ -702,8 +745,8 @@ export default function DashboardScreen() {
     setSelectedJournalDate(null);
     setShowSuccess(true);
     // Refresh data in background (cache was invalidated by MoodDetailsScreen's API call)
-    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
-    loadAllJournalRecords(false);
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, true);
+    loadAllJournalRecords(true);
   };
 
   const handleSuccessBackToDashboard = () => {
@@ -717,16 +760,16 @@ export default function DashboardScreen() {
     setSelectedJournalDate(null);
 
     // Refresh data when returning to dashboard (cache already invalidated)
-    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
-    loadAllJournalRecords(false);
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, true);
+    loadAllJournalRecords(true);
   };
 
   const handleSuccessEditResponse = async () => {
     setShowSuccess(false);
 
     // Refresh data in the background to get the latest journal entry (cache already invalidated)
-    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, false);
-    loadAllJournalRecords(false);
+    loadMonthData(currentDisplayMonth.year, currentDisplayMonth.month, true);
+    loadAllJournalRecords(true);
 
     // Keep the editing state and go back to mood journal screen
     // (editingJournalId, editingJournalData, and moodValue are already set)
@@ -743,7 +786,29 @@ export default function DashboardScreen() {
     setShowAccountSettings(true);
   };
 
+  const handleReplayOnboarding = () => {
+    setShowMenu(false);
+    setShowOnboarding(true);
+  };
+
   const handleWeeklyReview = () => {
+    const todayScaleReview = getTodayScaleReview();
+
+    if (todayScaleReview) {
+      const answers = {
+        question1: todayScaleReview.questions[0] || null,
+        question2: todayScaleReview.questions[1] || null,
+        question3: todayScaleReview.questions[2] || null,
+        question4: todayScaleReview.questions[3] || null,
+      };
+
+      setEditingScaleReviewId(todayScaleReview._id);
+      setWeeklyReviewAnswers(answers);
+      setShowWeeklyReview(true);
+      return;
+    }
+
+    setEditingScaleReviewId(null);
     setWeeklyReviewAnswers({
       question1: null,
       question2: null,
@@ -959,6 +1024,8 @@ export default function DashboardScreen() {
       setShowChangeScale(false);
     }
 
+    setChangeScaleSource(null);
+
     const endTime = Date.now();
     console.log('[Dashboard] handleUseSelectedScale total time:', endTime - startTime, 'ms');
   };
@@ -967,6 +1034,7 @@ export default function DashboardScreen() {
     // Navigate to OnboardingScreen4 to create new scale
     const previousSource = createScaleSource || 'changeScale';
     setCreateScaleSource(previousSource);
+    setChangeScaleSource(null);
     setShowChangeScale(false);
     setShowCreateScale(true);
   };
@@ -980,6 +1048,8 @@ export default function DashboardScreen() {
       // Otherwise just close the change scale screen
       setShowChangeScale(false);
     }
+
+    setChangeScaleSource(null);
   };
 
   const handleTodoAction = (action) => {
@@ -991,7 +1061,14 @@ export default function DashboardScreen() {
   };
 
   const handleViewAllScales = () => {
+    setChangeScaleSource('dashboardViewAllScales');
     setShowChangeScale(true);
+  };
+
+  const handleReviewScaleFromScaleList = () => {
+    setShowChangeScale(false);
+    setChangeScaleSource(null);
+    handleWeeklyReview();
   };
 
   const handleCreateScale = async () => {
@@ -1049,9 +1126,7 @@ export default function DashboardScreen() {
         selectedDate.setHours(0, 0, 0, 0);
 
         existingJournal = journalRecords.find(record => {
-          const journalDate = new Date(record.journalDate);
-          journalDate.setHours(0, 0, 0, 0);
-          return journalDate.getTime() === selectedDate.getTime();
+          return isSameCalendarDay(record.journalDate, selectedDate);
         });
       }
 
@@ -1285,6 +1360,7 @@ export default function DashboardScreen() {
         ]}
         onUseSelected={handleUseSelectedScale}
         onCreateNew={handleCreateNewScale}
+        onReviewScale={changeScaleSource === 'dashboardViewAllScales' ? handleReviewScaleFromScaleList : undefined}
         onClose={handleChangeScaleClose}
       />
     );
@@ -1305,6 +1381,7 @@ export default function DashboardScreen() {
   if (showWeeklyQuestion4) {
     return (
       <WeeklyReviewQuestion4Screen
+        activeScale={activeScale}
         initialAnswer={weeklyReviewAnswers.question4}
         onNext={handleQuestion4Next}
         onBack={handleQuestion4Back}
@@ -1318,6 +1395,7 @@ export default function DashboardScreen() {
   if (showWeeklyQuestion3) {
     return (
       <WeeklyReviewQuestion3Screen
+        activeScale={activeScale}
         initialAnswer={weeklyReviewAnswers.question3}
         onNext={handleQuestion3Next}
         onBack={handleQuestion3Back}
@@ -1330,6 +1408,7 @@ export default function DashboardScreen() {
   if (showWeeklyQuestion2) {
     return (
       <WeeklyReviewQuestion2Screen
+        activeScale={activeScale}
         initialAnswer={weeklyReviewAnswers.question2}
         onNext={handleQuestion2Next}
         onBack={handleQuestion2Back}
@@ -1342,6 +1421,7 @@ export default function DashboardScreen() {
   if (showWeeklyQuestion1) {
     return (
       <WeeklyReviewQuestion1Screen
+        activeScale={activeScale}
         initialAnswer={weeklyReviewAnswers.question1}
         onNext={handleQuestion1Next}
         onBack={handleQuestion1Back}
@@ -1431,7 +1511,18 @@ export default function DashboardScreen() {
       >
           {/* Header */}
           <View style={styles.header}>
-          <Logo size="small" />
+          <View style={styles.headerBrandSection}>
+            <Logo size="small" />
+            <TouchableOpacity
+              style={styles.helpButton}
+              onPress={handleReplayOnboarding}
+              accessibilityRole="button"
+              accessibilityLabel="Show dashboard tutorial"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="help-circle-outline" size={22} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
           <TouchableOpacity style={styles.userSection} onPress={() => setShowMenu(true)}>
             <Text style={styles.userName}>{user?.name}</Text>
             <Ionicons name="chevron-down" size={16} color="#374151" />
@@ -1506,20 +1597,17 @@ export default function DashboardScreen() {
                 />
               </View>
             </View>
-          ) : todoTasks.length === 0 ? (
+          ) : !shouldShowReviewScaleTodoButton && todoTasks.length === 0 ? (
             <View style={styles.zeroStateContainer}>
               <Ionicons name="checkmark-circle-outline" size={48} color={colors.textTertiary} />
               <Text style={styles.zeroStateTitle}>All caught up!</Text>
               <Text style={styles.zeroStateText}>You have no pending tasks for today</Text>
             </View>
           ) : (
-            todoTasks.map((item, index) => {
-              const showDate = index === 0 || todoTasks[index - 1].date !== item.date;
-              return (
+            <>
+              <Text style={styles.todoDate}>{formatDate(new Date())}</Text>
+              {todoTasks.map((item) => (
                 <View key={item.id}>
-                  {showDate && (
-                    <Text style={styles.todoDate}>{item.date}</Text>
-                  )}
                   <Button
                     variant="primary"
                     title={item.task}
@@ -1527,69 +1615,22 @@ export default function DashboardScreen() {
                     style={styles.todoButton}
                   />
                 </View>
-              );
-            })
-          )}
-        </View>
-
-        {/* Reflection Calendar Section */}
-        <View ref={calendarRef} style={styles.section}>
-          {console.log('[Dashboard] Rendering calendar with allJournalRecords:', allJournalRecords.length, 'records')}
-          {console.log('[Dashboard] Sample allJournalRecord:', allJournalRecords[0])}
-          <ReflectionCalendar
-            reflectionInterval={7}
-            journalRecords={journalRecords}
-            allJournalRecords={allJournalRecords}
-            scaleReviews={scaleReviews}
-            onMonthChange={handleCalendarMonthChange}
-            onJournalAction={handleCalendarJournalAction}
-            onViewJournal={handleViewJournal}
-            onScaleReviewAction={handleCalendarScaleReviewAction}
-          />
-
-          {/* Add Entry Button */}
-          <View style={{ marginTop: 16 }}>
-            <Button
-              variant="primary"
-              title="Add an entry"
-              onPress={() => {
-                setEditingJournalId(null);
-                setEditingJournalData(null);
-                setSelectedJournalDate(new Date().toISOString());
-                setShowMoodJournal(true);
-              }}
-            />
-          </View>
-        </View>
-
-        {/* Journal Trends Section */}
-        <View ref={trendsRef} style={[styles.section, styles.trendsSection]}>
-          <Text style={styles.sectionTitle}>Journal trends</Text>
-
-          {isLoading ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={styles.loadingText}>Loading trends...</Text>
-            </View>
-          ) : allJournalRecords.length === 0 ? (
-            <View style={styles.zeroStateContainer}>
-              <Ionicons name="analytics-outline" size={48} color={colors.textTertiary} />
-              <Text style={styles.zeroStateTitle}>No trends yet</Text>
-              <Text style={styles.zeroStateText}>Start journaling to see your mood trends</Text>
-            </View>
-          ) : (
-            <>
-              {/* Scale Trend Visualization - Using real data */}
-              <ScaleTrendVisualization data={allJournalRecords} />
-
-              {/* Normalized Value Visualization - Using real data */}
-              <NormalizedValueVisualization data={allJournalRecords} />
+              ))}
+              {shouldShowReviewScaleTodoButton ? (
+                <Button
+                  variant="primary"
+                  title="Review my reflection scale"
+                  onPress={handleWeeklyReview}
+                  style={[styles.todoButton, styles.reviewScaleButton]}
+                  textStyle={styles.reviewScaleButtonText}
+                />
+              ) : null}
             </>
           )}
         </View>
 
         {/* Your Reflection Scale Section */}
-        <View ref={scalesRef} style={styles.section}>
+        <View ref={scalesRef} collapsable={false} style={styles.section}>
           <Text style={styles.sectionTitle}>Your reflection scale</Text>
 
           {isLoadingScale ? (
@@ -1641,17 +1682,81 @@ export default function DashboardScreen() {
                 title="View all scales"
                 onPress={handleViewAllScales}
               />
-
-              <View style={{ marginTop: 12 }}>
-                <Button
-                  variant="secondary"
-                  title="Review my reflection scale"
-                  onPress={handleWeeklyReview}
-                />
-              </View>
             </>
           )}
         </View>
+
+        {/* Reflection Calendar Section */}
+        <View ref={calendarRef} collapsable={false} style={styles.section}>
+          {console.log('[Dashboard] Rendering calendar with allJournalRecords:', allJournalRecords.length, 'records')}
+          {console.log('[Dashboard] Sample allJournalRecord:', allJournalRecords[0])}
+          <ReflectionCalendar
+            reflectionInterval={7}
+            journalRecords={journalRecords}
+            allJournalRecords={allJournalRecords}
+            scaleReviews={scaleReviews}
+            onMonthChange={handleCalendarMonthChange}
+            onJournalAction={handleCalendarJournalAction}
+            onViewJournal={handleViewJournal}
+            onScaleReviewAction={handleCalendarScaleReviewAction}
+          />
+
+          {/* Add Entry Button */}
+          <View ref={addEntryRef} collapsable={false} style={{ marginTop: 16 }}>
+            <Button
+              variant="primary"
+              title="Add an entry"
+              onPress={() => {
+                setEditingJournalId(null);
+                setEditingJournalData(null);
+                setSelectedJournalDate(new Date().toISOString());
+                setShowMoodJournal(true);
+              }}
+            />
+          </View>
+
+          {shouldShowReviewScaleTodoButton ? (
+            <View style={{ marginTop: 12 }}>
+              <Button
+                variant="primary"
+                title="Review my reflection scale"
+                onPress={handleWeeklyReview}
+                style={styles.reviewScaleButton}
+                textStyle={styles.reviewScaleButtonText}
+              />
+            </View>
+          ) : null}
+        </View>
+
+        {/* Journal Trends Section */}
+        <View ref={trendsRef} collapsable={false} style={[styles.section, styles.trendsSection]}>
+          <Text style={styles.sectionTitle}>Journal trends</Text>
+
+          {isLoading ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={colors.primary} />
+              <Text style={styles.loadingText}>Loading trends...</Text>
+            </View>
+          ) : allJournalRecords.length === 0 ? (
+            <View style={styles.zeroStateContainer}>
+              <Ionicons name="analytics-outline" size={48} color={colors.textTertiary} />
+              <Text style={styles.zeroStateTitle}>No trends yet</Text>
+              <Text style={styles.zeroStateText}>Start journaling to see your mood trends</Text>
+            </View>
+          ) : (
+            <>
+              {/* Scale Trend Visualization - Using real data */}
+              <ScaleTrendVisualization data={allJournalRecords} />
+
+              <JournalScoreCardGallery
+                data={allJournalRecords}
+                onCardPress={handleViewJournal}
+                footerText="Tap to view the full journal entry"
+              />
+            </>
+          )}
+        </View>
+
       </ScrollView>
 
       {/* Dashboard Onboarding */}
@@ -1659,6 +1764,7 @@ export default function DashboardScreen() {
         visible={showOnboarding}
         onComplete={() => setShowOnboarding(false)}
         refs={{
+          addEntryRef,
           calendarRef,
           trendsRef,
           scalesRef,
@@ -1696,6 +1802,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingVertical: 16,
+  },
+  headerBrandSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  helpButton: {
+    marginLeft: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   userSection: {
     flexDirection: 'row',
@@ -1852,6 +1970,12 @@ const styles = StyleSheet.create({
   },
   todoButton: {
     marginBottom: 12,
+  },
+  reviewScaleButton: {
+    backgroundColor: colors.success,
+  },
+  reviewScaleButtonText: {
+    color: colors.white,
   },
   loadingContainer: {
     paddingVertical: 40,

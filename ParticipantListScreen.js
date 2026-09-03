@@ -15,8 +15,20 @@ import {
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useAuth } from './AuthContext';
 import Logo from './components/Logo';
+import AnnotationUsageStatsCard from './components/AnnotationUsageStatsCard';
+import ScaleUsageStatsCard from './components/ScaleUsageStatsCard';
+import ReportUsageStatsCard from './components/ReportUsageStatsCard';
 import colors from './constants/colors';
-import { fetchParticipants, fetchUserById } from './utils/api';
+import {
+  fetchParticipants,
+  fetchUserById,
+  fetchUserJournals,
+  fetchUserScales,
+  fetchUserScaleReviews,
+} from './utils/api';
+import { computeAnnotationStats, mergeAnnotationStats } from './utils/annotationStats';
+import { computeScaleStats, mergeScaleStats } from './utils/scaleStats';
+import { computeReportStats, mergeReportStats } from './utils/reportStats';
 
 export default function ParticipantListScreen({ onSelectParticipant }) {
   const { user, logout } = useAuth();
@@ -24,6 +36,10 @@ export default function ParticipantListScreen({ onSelectParticipant }) {
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [annotationStats, setAnnotationStats] = useState(null);
+  const [scaleStats, setScaleStats] = useState(null);
+  const [reportStats, setReportStats] = useState(null);
+  const [isLoadingStats, setIsLoadingStats] = useState(true);
 
   useEffect(() => {
     loadParticipants();
@@ -43,6 +59,10 @@ export default function ParticipantListScreen({ onSelectParticipant }) {
       if (!participantIds || participantIds.length === 0) {
         console.log('[ParticipantList] No participants found');
         setParticipants([]);
+        setAnnotationStats(null);
+        setScaleStats(null);
+        setReportStats(null);
+        setIsLoadingStats(false);
         return;
       }
 
@@ -64,6 +84,38 @@ export default function ParticipantListScreen({ onSelectParticipant }) {
 
       console.log('[ParticipantList] All participant details:', participantDetails);
       setParticipants(participantDetails);
+
+      // Fetch journals/scales/reviews for cohort stats
+      setIsLoadingStats(true);
+      try {
+        const perUserStats = await Promise.all(
+          participantIds.map(async (userId) => {
+            try {
+              const [journals, scales, reviews] = await Promise.all([
+                fetchUserJournals(userId),
+                fetchUserScales(userId),
+                fetchUserScaleReviews(userId),
+              ]);
+              return {
+                annotation: computeAnnotationStats(journals),
+                scale: computeScaleStats(scales, reviews),
+                report: computeReportStats(journals, scales),
+              };
+            } catch {
+              return { annotation: null, scale: null, report: null };
+            }
+          })
+        );
+        setAnnotationStats(mergeAnnotationStats(perUserStats.map((item) => item?.annotation)));
+        setScaleStats(mergeScaleStats(perUserStats.map((item) => item?.scale)));
+        setReportStats(mergeReportStats(perUserStats.map((item) => item?.report)));
+      } catch {
+        setAnnotationStats(null);
+        setScaleStats(null);
+        setReportStats(null);
+      } finally {
+        setIsLoadingStats(false);
+      }
     } catch (error) {
       console.error('[ParticipantList] Error loading participants:', error);
       console.error('[ParticipantList] Error details:', {
@@ -139,6 +191,28 @@ export default function ParticipantListScreen({ onSelectParticipant }) {
         </Modal>
 
         <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+
+        {/* Participants' reports overview */}
+        <ReportUsageStatsCard
+          title="Participants' reports overview"
+          stats={reportStats}
+          isLoading={isLoading && isLoadingStats}
+          isCohort
+        />
+
+        {/* Annotation usage overview */}
+        <AnnotationUsageStatsCard
+          title="Annotation usage overview"
+          stats={annotationStats}
+          isLoading={isLoading && isLoadingStats}
+        />
+
+        {/* Scale usage & ratings overview */}
+        <ScaleUsageStatsCard
+          title="Scale usage & ratings overview"
+          stats={scaleStats}
+          isLoading={isLoading && isLoadingStats}
+        />
 
         {/* Title */}
         <View style={styles.titleContainer}>

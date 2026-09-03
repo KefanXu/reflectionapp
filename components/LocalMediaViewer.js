@@ -1,9 +1,59 @@
-import React, { useState, useEffect } from 'react';
-import { View, Image, Text, StyleSheet, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect, useMemo } from 'react';
+import { View, Image, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SvgUri } from 'react-native-svg';
+import * as FileSystem from 'expo-file-system/legacy';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { SvgXml } from 'react-native-svg';
 import { checkFileExists } from '../utils/mediaStorage';
 import colors from '../constants/colors';
+
+const getSvgDimension = (svgTag, dimension) => {
+  const match = svgTag.match(new RegExp(`${dimension}="([0-9.]+)(?:px)?"`, 'i'));
+  return match ? Number(match[1]) : null;
+};
+
+const normalizeDrawingSvg = (svgXml) => {
+  if (typeof svgXml !== 'string' || !svgXml.trim()) {
+    return null;
+  }
+
+  const svgTagMatch = svgXml.match(/<svg\b[^>]*>/i);
+  if (!svgTagMatch) {
+    return svgXml;
+  }
+
+  const svgTag = svgTagMatch[0];
+  let updatedSvgTag = svgTag;
+
+  if (!/viewBox=/i.test(updatedSvgTag)) {
+    const width = getSvgDimension(updatedSvgTag, 'width');
+    const height = getSvgDimension(updatedSvgTag, 'height');
+
+    if (width && height) {
+      updatedSvgTag = updatedSvgTag.replace(
+        '<svg',
+        `<svg viewBox="0 0 ${width} ${height}"`
+      );
+    }
+  }
+
+  if (!/preserveAspectRatio=/i.test(updatedSvgTag)) {
+    updatedSvgTag = updatedSvgTag.replace(
+      '<svg',
+      '<svg preserveAspectRatio="xMidYMid meet"'
+    );
+  }
+
+  return svgXml.replace(svgTag, updatedSvgTag);
+};
+
+const formatAudioDuration = (milliseconds = 0) => {
+  const safeMilliseconds = Number.isFinite(milliseconds) ? milliseconds : 0;
+  const totalSeconds = Math.max(0, Math.round(safeMilliseconds / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+};
 
 /**
  * Renders a locally stored media item referenced by a file URI.
@@ -20,24 +70,85 @@ import colors from '../constants/colors';
  */
 export default function LocalMediaViewer({ mediaLink, mediaType, style, imageStyle, compact = false, resizeMode = 'cover' }) {
   const [status, setStatus] = useState('loading'); // 'loading' | 'ok' | 'error'
+  const [drawingSvgXml, setDrawingSvgXml] = useState(null);
+  const isAudio = mediaType === 'AUDIO';
+  const audioPlayer = useAudioPlayer(isAudio ? mediaLink : null, { updateInterval: compact ? 1000 : 500 });
+  const audioStatus = useAudioPlayerStatus(audioPlayer);
 
-  useEffect(() => {
-    let cancelled = false;
-    setStatus('loading');
+  const audioProgress = useMemo(() => {
+    if (!audioStatus.duration || audioStatus.duration <= 0) {
+      return 0;
+    }
 
-    if (!mediaLink) {
-      setStatus('error');
+    const safeCurrentTime = Number.isFinite(audioStatus.currentTime) ? audioStatus.currentTime : 0;
+
+    return Math.min(Math.max(safeCurrentTime / audioStatus.duration, 0), 1);
+  }, [audioStatus.currentTime, audioStatus.duration]);
+
+  const handleAudioPress = () => {
+    if (!isAudio) {
       return;
     }
 
-    checkFileExists(mediaLink).then((exists) => {
-      if (!cancelled) {
-        setStatus(exists ? 'ok' : 'error');
+    if (audioStatus.playing) {
+      audioPlayer.pause();
+      return;
+    }
+
+    if (audioStatus.duration && audioStatus.currentTime >= audioStatus.duration - 0.25) {
+      audioPlayer.seekTo(0);
+    }
+
+    audioPlayer.play();
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadMedia = async () => {
+      setStatus('loading');
+      setDrawingSvgXml(null);
+
+      if (!mediaLink) {
+        setStatus('error');
+        return;
       }
-    });
+
+      try {
+        const exists = await checkFileExists(mediaLink);
+        if (cancelled) return;
+
+        if (!exists) {
+          setStatus('error');
+          return;
+        }
+
+        if (mediaType === 'DRAWING') {
+          const svgXml = await FileSystem.readAsStringAsync(mediaLink, {
+            encoding: FileSystem.EncodingType.UTF8,
+          });
+          if (cancelled) return;
+
+          const normalizedSvgXml = normalizeDrawingSvg(svgXml);
+          if (!normalizedSvgXml) {
+            setStatus('error');
+            return;
+          }
+
+          setDrawingSvgXml(normalizedSvgXml);
+        }
+
+        setStatus('ok');
+      } catch {
+        if (!cancelled) {
+          setStatus('error');
+        }
+      }
+    };
+
+    loadMedia();
 
     return () => { cancelled = true; };
-  }, [mediaLink]);
+  }, [mediaLink, mediaType]);
 
   if (status === 'loading') {
     return (
@@ -83,11 +194,43 @@ export default function LocalMediaViewer({ mediaLink, mediaType, style, imageSty
 
   // AUDIO type – simple waveform placeholder
   if (mediaType === 'AUDIO') {
+    if (compact) {
+      return (
+        <View style={[styles.container, style, styles.audioCompactContainer]}>
+          <Ionicons
+            name={audioStatus.playing ? 'pause-circle' : 'musical-notes-outline'}
+            size={20}
+            color={colors.primary}
+          />
+        </View>
+      );
+    }
+
     return (
-      <View style={[styles.container, style, styles.audioContainer]}>
-        <Ionicons name="musical-notes-outline" size={32} color={colors.primary} />
-        <Text style={styles.audioText}>Audio attached</Text>
-      </View>
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onPress={handleAudioPress}
+        style={[styles.container, style, styles.audioContainer]}
+      >
+        <View style={styles.audioHeader}>
+          <View style={styles.audioIconCircle}>
+            <Ionicons
+              name={audioStatus.playing ? 'pause' : 'play'}
+              size={20}
+              color={colors.primaryDark}
+            />
+          </View>
+          <View style={styles.audioMeta}>
+            <Text style={styles.audioTitle}>Voice note</Text>
+            <Text style={styles.audioText}>
+              {formatAudioDuration(audioStatus.currentTime * 1000)} / {formatAudioDuration(audioStatus.duration * 1000)}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.audioProgressTrack}>
+          <View style={[styles.audioProgressFill, { width: `${audioProgress * 100}%` }]} />
+        </View>
+      </TouchableOpacity>
     );
   }
 
@@ -95,11 +238,10 @@ export default function LocalMediaViewer({ mediaLink, mediaType, style, imageSty
   if (mediaType === 'DRAWING') {
     return (
       <View style={[styles.container, style]}>
-        <SvgUri
-          uri={mediaLink}
+        <SvgXml
+          xml={drawingSvgXml}
           width="100%"
           height="100%"
-          onError={() => setStatus('error')}
         />
         <View style={styles.drawingBadge}>
           <Ionicons name="brush" size={12} color={colors.white} />
@@ -170,16 +312,55 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.2)',
   },
   audioContainer: {
+    justifyContent: 'center',
+    minHeight: 96,
+    paddingHorizontal: 14,
+    paddingVertical: 16,
+  },
+  audioCompactContainer: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    minHeight: 0,
+  },
+  audioHeader: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  audioIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.primaryLight,
     justifyContent: 'center',
-    minHeight: 60,
-    gap: 8,
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  audioMeta: {
+    flex: 1,
+  },
+  audioTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.textPrimary,
   },
   audioText: {
-    fontSize: 14,
-    color: colors.primary,
+    fontSize: 13,
+    color: colors.textTertiary,
     fontWeight: '500',
+    marginTop: 2,
+  },
+  audioProgressTrack: {
+    width: '100%',
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: colors.gray200,
+    marginTop: 14,
+    overflow: 'hidden',
+  },
+  audioProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: colors.primary,
   },
   drawingBadge: {
     position: 'absolute',

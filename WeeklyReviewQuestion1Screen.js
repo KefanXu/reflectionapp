@@ -17,6 +17,7 @@ import Button from './components/Button';
 import colors from './constants/colors';
 
 export default function WeeklyReviewQuestion1Screen({
+  activeScale,
   initialAnswer,
   onNext,
   onBack,
@@ -64,7 +65,11 @@ export default function WeeklyReviewQuestion1Screen({
         showsVerticalScrollIndicator={false}
       >
         {/* Scale Visualizer */}
-        <ScaleVisualizer min={1} max={10} steps={1} />
+        <ScaleVisualizer
+          min={activeScale?.min ?? 1}
+          max={activeScale?.max ?? 10}
+          steps={activeScale?.interval ?? 1}
+        />
 
         {/* Question Number */}
         <Text style={styles.questionNumber}>Question 1/4</Text>

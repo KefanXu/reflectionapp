@@ -17,7 +17,6 @@ const NormalizedValueVisualization = ({ data, maxItems = 7 }) => {
           min = record.reportingScaleId.min;
           max = record.reportingScaleId.max;
         } else {
-          // If scale is not populated, we can't display it
           return null;
         }
 
@@ -34,8 +33,9 @@ const NormalizedValueVisualization = ({ data, maxItems = 7 }) => {
   };
 
   const sourceData = transformData(data);
-  // Take only the last maxItems entries (most recent) and reverse to show oldest to newest (left to right)
-  const displayData = sourceData.slice(0, maxItems).reverse();
+  // Keep the most recent entry on the left and allow horizontal scrolling for older history.
+  const displayData = sourceData;
+  const shouldEnableScroll = sourceData.length > maxItems;
 
   // Constants for visualization
   const ITEM_SPACING = 12; // Horizontal spacing between items
@@ -102,6 +102,7 @@ const NormalizedValueVisualization = ({ data, maxItems = 7 }) => {
       <View style={styles.visualizationWrapper}>
         <ScrollView
           horizontal
+          scrollEnabled={shouldEnableScroll}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >

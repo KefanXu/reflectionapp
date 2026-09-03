@@ -7,6 +7,7 @@ import {
   SafeAreaView,
   Alert,
   ActivityIndicator,
+  ScrollView,
   Platform,
   StatusBar as RNStatusBar,
 } from 'react-native';
@@ -19,11 +20,20 @@ import LocalMediaViewer from './components/LocalMediaViewer';
 import colors from './constants/colors';
 import { copyMediaToDocuments, resolveMediaType } from './utils/mediaStorage';
 
+const MAX_MEDIA_ITEMS = 10;
+
 export default function MediaSelectionScreen({ initialMedia = null, userId, onSave, onBack, onClose }) {
-  // mediaItem holds { localUri, mediaType } after the file is copied to documents.
-  // Initialise from initialMedia so re-opening the screen shows the previously selected file.
-  const [mediaItem, setMediaItem] = useState(
-    initialMedia?.mediaLink ? { localUri: initialMedia.mediaLink, mediaType: initialMedia.mediaType } : null
+  const normalizedInitialMedia = Array.isArray(initialMedia)
+    ? initialMedia
+    : initialMedia?.mediaLink
+      ? [initialMedia]
+      : [];
+
+  // mediaItems hold [{ localUri, mediaType }] after files are copied to documents.
+  const [mediaItems, setMediaItems] = useState(
+    normalizedInitialMedia
+      .filter((item) => item?.mediaLink && item?.mediaType)
+      .map((item) => ({ localUri: item.mediaLink, mediaType: item.mediaType }))
   );
   const [isSaving, setIsSaving] = useState(false);
 
@@ -53,12 +63,39 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
     return true;
   };
 
-  const pickAndCopy = async (asset) => {
+  const appendAssets = async (assets) => {
+    if (!Array.isArray(assets) || assets.length === 0) {
+      return;
+    }
+
+    const remainingSlots = MAX_MEDIA_ITEMS - mediaItems.length;
+    if (remainingSlots <= 0) {
+      Alert.alert('Limit reached', `You can add up to ${MAX_MEDIA_ITEMS} images or videos to one journal entry.`);
+      return;
+    }
+
+    const assetsToSave = assets.slice(0, remainingSlots);
+
     setIsSaving(true);
     try {
-      const mediaType = resolveMediaType(asset.uri, asset.mimeType ?? asset.type);
-      const { localUri } = await copyMediaToDocuments(asset.uri, mediaType, userId);
-      setMediaItem({ localUri, mediaType });
+      const savedItems = [];
+
+      for (const asset of assetsToSave) {
+        const mediaType = resolveMediaType(asset.uri, asset.mimeType ?? asset.type);
+
+        if (mediaType !== 'IMAGE' && mediaType !== 'VIDEO') {
+          continue;
+        }
+
+        const { localUri } = await copyMediaToDocuments(asset.uri, mediaType, userId);
+        savedItems.push({ localUri, mediaType });
+      }
+
+      setMediaItems((prev) => [...prev, ...savedItems]);
+
+      if (assets.length > remainingSlots) {
+        Alert.alert('Limit reached', `Only the first ${remainingSlots} selected item(s) were added.`);
+      }
     } catch (error) {
       console.error('Error saving media to device:', error);
       Alert.alert('Error', 'Failed to save media to device. Please try again.');
@@ -71,16 +108,22 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
     const hasPermission = await requestPermissions();
     if (!hasPermission) return;
 
+    if (mediaItems.length >= MAX_MEDIA_ITEMS) {
+      Alert.alert('Limit reached', `You can add up to ${MAX_MEDIA_ITEMS} images or videos to one journal entry.`);
+      return;
+    }
+
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.All,
-        allowsEditing: true,
-        aspect: [4, 3],
+        mediaTypes: ['images', 'videos'],
+        allowsEditing: false,
+        allowsMultipleSelection: true,
+        selectionLimit: MAX_MEDIA_ITEMS - mediaItems.length,
         quality: 0.8,
       });
 
-      if (!result.canceled && result.assets && result.assets[0]) {
-        await pickAndCopy(result.assets[0]);
+      if (!result.canceled && Array.isArray(result.assets) && result.assets.length > 0) {
+        await appendAssets(result.assets);
       }
     } catch (error) {
       console.error('Error selecting media:', error);
@@ -92,15 +135,21 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
     const hasPermission = await requestCameraPermissions();
     if (!hasPermission) return;
 
+    if (mediaItems.length >= MAX_MEDIA_ITEMS) {
+      Alert.alert('Limit reached', `You can add up to ${MAX_MEDIA_ITEMS} images or videos to one journal entry.`);
+      return;
+    }
+
     try {
       const result = await ImagePicker.launchCameraAsync({
-        allowsEditing: true,
-        aspect: [4, 3],
+        mediaTypes: ['images', 'videos'],
+        allowsEditing: false,
         quality: 0.8,
+        videoMaxDuration: 60,
       });
 
       if (!result.canceled && result.assets && result.assets[0]) {
-        await pickAndCopy(result.assets[0]);
+        await appendAssets([result.assets[0]]);
       }
     } catch (error) {
       console.error('Error taking photo:', error);
@@ -109,16 +158,16 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
   };
 
   const handleSave = () => {
-    if (mediaItem) {
-      // Pass { mediaLink, mediaType } matching the API schema
-      onSave({ mediaLink: mediaItem.localUri, mediaType: mediaItem.mediaType });
-    } else {
-      onSave(null);
-    }
+    onSave(
+      mediaItems.map((mediaItem) => ({
+        mediaLink: mediaItem.localUri,
+        mediaType: mediaItem.mediaType,
+      }))
+    );
   };
 
   const handleClose = () => {
-    if (mediaItem) {
+    if (mediaItems.length > 0) {
       Alert.alert(
         'Discard Media',
         'Are you sure you want to discard the selected media?',
@@ -132,6 +181,10 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
     }
   };
 
+  const handleRemoveMedia = (indexToRemove) => {
+    setMediaItems((prev) => prev.filter((_, index) => index !== indexToRemove));
+  };
+
   const renderMediaPreview = () => {
     if (isSaving) {
       return (
@@ -142,14 +195,15 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
       );
     }
 
-    if (!mediaItem) {
+    if (mediaItems.length === 0) {
       return (
         <TouchableOpacity style={styles.mediaSelector} onPress={handleSelectMedia}>
           <View style={styles.mediaPlaceholder}>
             <Ionicons name="image-outline" size={48} color={colors.textPrimary} />
             <Text style={styles.mediaPlaceholderText}>
-              Tap to select photos, videos, or audio
+              Tap to select images or videos
             </Text>
+            <Text style={styles.mediaPlaceholderSubtext}>Choose up to {MAX_MEDIA_ITEMS} items</Text>
           </View>
         </TouchableOpacity>
       );
@@ -157,17 +211,32 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
 
     return (
       <View style={styles.mediaPreview}>
-        <LocalMediaViewer
-          mediaLink={mediaItem.localUri}
-          mediaType={mediaItem.mediaType}
-          style={styles.selectedMedia}
-          imageStyle={styles.selectedMedia}
-        />
+        <Text style={styles.selectionCountText}>
+          {mediaItems.length} {mediaItems.length === 1 ? 'attachment' : 'attachments'} selected
+        </Text>
+        <View style={styles.mediaGrid}>
+          {mediaItems.map((mediaItem, index) => (
+            <View key={`${mediaItem.localUri}-${index}`} style={styles.mediaTile}>
+              <LocalMediaViewer
+                mediaLink={mediaItem.localUri}
+                mediaType={mediaItem.mediaType}
+                style={styles.selectedMedia}
+                imageStyle={styles.selectedMedia}
+              />
+              <TouchableOpacity
+                style={styles.removeMediaButton}
+                onPress={() => handleRemoveMedia(index)}
+              >
+                <Ionicons name="close" size={14} color={colors.white} />
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
         <TouchableOpacity
           style={styles.changeMediaButton}
           onPress={handleSelectMedia}
         >
-          <Text style={styles.changeMediaText}>Change Media</Text>
+          <Text style={styles.changeMediaText}>Add more from library</Text>
         </TouchableOpacity>
       </View>
     );
@@ -181,16 +250,20 @@ export default function MediaSelectionScreen({ initialMedia = null, userId, onSa
       <ScreenHeader onBack={onBack} onClose={handleClose} />
 
       {/* Main Content */}
-      <View style={styles.content}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.contentContainer}
+        showsVerticalScrollIndicator={false}
+      >
         <Text style={styles.question}>
-          Add images or videos that help you journal your mood?
+          Add images or videos that help you journal your mood.
         </Text>
-        
+
         {/* Media Selection Area */}
         <View style={styles.mediaContainer}>
           {renderMediaPreview()}
         </View>
-      </View>
+      </ScrollView>
 
       {/* Footer with Camera and Save Buttons */}
       <View style={styles.footer}>
@@ -213,8 +286,11 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+  },
+  contentContainer: {
     paddingHorizontal: 20,
     paddingTop: 40,
+    paddingBottom: 24,
     alignItems: 'center',
   },
   question: {
@@ -258,17 +334,50 @@ const styles = StyleSheet.create({
     marginTop: 12,
     textAlign: 'center',
   },
+  mediaPlaceholderSubtext: {
+    fontSize: 13,
+    color: colors.textTertiary,
+    marginTop: 8,
+    textAlign: 'center',
+  },
   mediaPreview: {
     width: '100%',
-    alignItems: 'center',
+  },
+  selectionCountText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    marginBottom: 12,
+  },
+  mediaGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
   },
   selectedMedia: {
     width: '100%',
-    height: 200,
+    height: '100%',
     borderRadius: 12,
-    marginBottom: 12,
+  },
+  mediaTile: {
+    width: '48%',
+    aspectRatio: 1,
+    position: 'relative',
+  },
+  removeMediaButton: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: 'rgba(17, 24, 39, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   changeMediaButton: {
+    marginTop: 16,
+    alignSelf: 'center',
     paddingVertical: 8,
     paddingHorizontal: 16,
     backgroundColor: colors.gray100,

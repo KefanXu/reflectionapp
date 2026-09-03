@@ -4,10 +4,9 @@ import ParticipantListScreen from './ParticipantListScreen';
 import ParticipantDetailsScreen from './ParticipantDetailsScreen';
 import ParticipantJournalsScreen from './ParticipantJournalsScreen';
 import ParticipantScalesScreen from './ParticipantScalesScreen';
-import ParticipantScaleReviewsScreen from './ParticipantScaleReviewsScreen';
 
 export default function ResearcherDashboard() {
-  const [currentScreen, setCurrentScreen] = useState('list'); // list, details, journals, scales, scaleReviews
+  const [currentScreen, setCurrentScreen] = useState('list'); // list, details, journals, scales
   const [selectedUserId, setSelectedUserId] = useState(null);
 
   const handleSelectParticipant = (userId) => {
@@ -33,10 +32,6 @@ export default function ResearcherDashboard() {
     setCurrentScreen('scales');
   };
 
-  const handleViewScaleReviews = () => {
-    setCurrentScreen('scaleReviews');
-  };
-
   // Render current screen
   if (currentScreen === 'list') {
     return <ParticipantListScreen onSelectParticipant={handleSelectParticipant} />;
@@ -49,7 +44,6 @@ export default function ResearcherDashboard() {
         onBack={handleBackToList}
         onViewJournals={handleViewJournals}
         onViewScales={handleViewScales}
-        onViewScaleReviews={handleViewScaleReviews}
       />
     );
   }
@@ -66,15 +60,6 @@ export default function ResearcherDashboard() {
   if (currentScreen === 'scales' && selectedUserId) {
     return (
       <ParticipantScalesScreen
-        userId={selectedUserId}
-        onBack={handleBackToDetails}
-      />
-    );
-  }
-
-  if (currentScreen === 'scaleReviews' && selectedUserId) {
-    return (
-      <ParticipantScaleReviewsScreen
         userId={selectedUserId}
         onBack={handleBackToDetails}
       />

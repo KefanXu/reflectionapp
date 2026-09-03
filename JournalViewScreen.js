@@ -148,7 +148,7 @@ export default function JournalViewScreen({ journalId, initialData, onBack, onCl
             </View>
             <View style={styles.scaleRangeContainer}>
               <Text style={styles.scaleRangeText}>
-                Scale: {scale?.min ?? 0} - {scale?.max ?? 10}
+                Scale: {scale?.min ?? 1} - {scale?.max ?? 10}
               </Text>
               {scale?.interval && scale.interval > 1 && (
                 <Text style={styles.scaleIntervalText}>
@@ -162,7 +162,7 @@ export default function JournalViewScreen({ journalId, initialData, onBack, onCl
           {scale && (
             <View style={styles.scaleVisualizerWrapper}>
               <ScaleVisualizer
-                min={scale.min ?? 0}
+                min={scale?.min ?? 1}
                 max={scale.max ?? 10}
                 steps={scale.interval ?? 1}
                 trackColor={colors.moodSelectionHighlight}
@@ -174,7 +174,7 @@ export default function JournalViewScreen({ journalId, initialData, onBack, onCl
                   style={[
                     styles.valueIndicator,
                     {
-                      left: `${((journalData.reportedValue - (scale?.min ?? 0)) / ((scale?.max ?? 10) - (scale?.min ?? 0))) * 100}%`
+                      left: `${((journalData.reportedValue - (scale?.min ?? 1)) / ((scale?.max ?? 10) - (scale?.min ?? 1))) * 100}%`
                     }
                   ]}
                 >

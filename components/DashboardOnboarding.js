@@ -31,7 +31,7 @@ const STORAGE_KEY = '@dashboard_onboarding_completed';
  * @param {boolean} visible - Controls visibility of onboarding
  * @param {function} onComplete - Callback when onboarding is completed or skipped
  * @param {object} refs - Object containing refs to UI elements to highlight
- *   - fabRef: Reference to floating action button
+ *   - addEntryRef: Reference to the dashboard add entry CTA
  *   - calendarRef: Reference to calendar section
  *   - trendsRef: Reference to trends section
  *   - scalesRef: Reference to scales button
@@ -50,11 +50,11 @@ export default function DashboardOnboarding({ visible, onComplete, refs, scrollV
   // Onboarding steps configuration
   const steps = [
     {
-      id: 'fab',
+      id: 'addEntry',
       title: 'Add a journal',
       description: 'Tap here to create a new journal entry and track your mood anytime',
       icon: 'add-circle-outline',
-      refKey: 'fabRef',
+      refKey: 'addEntryRef',
     },
     {
       id: 'calendar',
@@ -82,6 +82,12 @@ export default function DashboardOnboarding({ visible, onComplete, refs, scrollV
   // Fade in animation on mount
   useEffect(() => {
     if (visible) {
+      setCurrentStep(0);
+      setMeasurements({});
+      fadeAnim.setValue(0);
+      spotlightAnim.setValue({ x: 0, y: 0 });
+      spotlightSizeAnim.setValue({ x: 0, y: 0 });
+
       Animated.timing(fadeAnim, {
         toValue: 1,
         duration: 300,
@@ -121,28 +127,61 @@ export default function DashboardOnboarding({ visible, onComplete, refs, scrollV
     }
   }, [currentStep, visible]);
 
+  const showTooltipFallback = (reason) => {
+    console.warn(`[Onboarding] ${reason}`);
+    setMeasurements({});
+    Animated.timing(tooltipOpacityAnim, {
+      toValue: 1,
+      duration: 300,
+      useNativeDriver: false,
+    }).start();
+  };
+
   const measureElement = () => {
     const step = steps[currentStep];
     const ref = refs?.[step.refKey];
 
-    if (ref && ref.current) {
-      // Fade out tooltip during transition
-      Animated.timing(tooltipOpacityAnim, {
-        toValue: 0,
-        duration: 200,
-        useNativeDriver: false,
-      }).start();
+    if (!ref?.current) {
+      showTooltipFallback(`Ref not found for step: ${step.id} (${step.refKey})`);
+      return;
+    }
 
-      // First, scroll to element to bring it into view
-      scrollToElement(ref, () => {
-        // After scroll completes, measure the element
-        setTimeout(() => {
+    // Fade out tooltip during transition
+    Animated.timing(tooltipOpacityAnim, {
+      toValue: 0,
+      duration: 200,
+      useNativeDriver: false,
+    }).start();
+
+    // First, scroll to element to bring it into view
+    scrollToElement(ref, () => {
+      // After scroll completes, measure the element
+      setTimeout(() => {
+        try {
+          if (!ref.current || typeof ref.current.measureInWindow !== 'function') {
+            showTooltipFallback(
+              `measureInWindow unavailable for step: ${step.id} (${step.refKey})`
+            );
+            return;
+          }
+
           ref.current.measureInWindow((x, y, width, height) => {
             console.log(`[Onboarding] Step ${currentStep} (${step.id}) measured:`, {
               x, y, width, height,
               screenHeight: SCREEN_HEIGHT,
               screenWidth: SCREEN_WIDTH
             });
+
+            const hasValidMeasurement = [x, y, width, height].every(
+              (value) => typeof value === 'number' && Number.isFinite(value)
+            ) && width > 0 && height > 0;
+
+            if (!hasValidMeasurement) {
+              showTooltipFallback(
+                `Invalid measurement for step: ${step.id} (${step.refKey})`
+              );
+              return;
+            }
 
             // measureInWindow gives coordinates relative to the window
             // This already accounts for scroll position
@@ -181,11 +220,13 @@ export default function DashboardOnboarding({ visible, onComplete, refs, scrollV
               }).start();
             });
           });
-        }, 400); // Wait for scroll animation to complete
-      });
-    } else {
-      console.warn(`[Onboarding] Ref not found for step:`, step.id, step.refKey);
-    }
+        } catch (error) {
+          showTooltipFallback(
+            `measureInWindow failed for step: ${step.id} (${step.refKey})`
+          );
+        }
+      }, 400); // Wait for scroll animation to complete
+    });
   };
 
   const scrollToElement = (ref, callback) => {
@@ -306,13 +347,7 @@ export default function DashboardOnboarding({ visible, onComplete, refs, scrollV
     const gap = 16; // Reduced gap
 
     // Determine best position based on available space
-    if (currentStep === 0) {
-      // FAB is in bottom-right corner
-      // Position tooltip below skip button to avoid overlap
-      const skipButtonBottom = Platform.OS === 'android' ? (StatusBar.currentHeight || 0) + 60 : 110;
-      top = skipButtonBottom + 20; // 20px gap below skip button
-      console.log(`[Onboarding] FAB step - positioning below skip button at:`, top);
-    } else if (spaceBelow >= tooltipHeight + gap) {
+    if (spaceBelow >= tooltipHeight + gap) {
       // Enough space below - position there
       top = spotlightBottom + gap;
       // Ensure it doesn't go off bottom

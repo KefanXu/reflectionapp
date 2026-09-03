@@ -191,7 +191,7 @@ export default function DrawingScreen({ userId, onSave, onBack, onClose, initial
         .join('\n  ');
 
       const svgXml =
-        `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">\n` +
+        `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">\n` +
         `  <rect width="${width}" height="${height}" fill="white"/>\n` +
         `  ${pathElements}\n` +
         `</svg>`;

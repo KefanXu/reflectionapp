@@ -1,8 +1,60 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_BASE_URL, validateToken, fetchPreferences, fetchPhase } from './utils/api';
+import {
+  validateToken,
+  fetchPreferences,
+  fetchPhase,
+  authenticateUser,
+  persistLoginCredentials,
+  clearStoredCredentials,
+  clearStoredSession,
+  reauthenticateStoredSession,
+} from './utils/api';
 
 const AuthContext = createContext();
+const AUTH_TOKEN_KEY = 'jwt_token';
+const USER_DATA_KEY = 'user_data';
+const PHASE_STORAGE_KEY = 'isPhase2Enabled';
+
+const parseStoredUser = async () => {
+  try {
+    const storedUserData = await AsyncStorage.getItem(USER_DATA_KEY);
+    return storedUserData ? JSON.parse(storedUserData) : null;
+  } catch (error) {
+    console.warn('[AuthContext] Could not parse stored user data');
+    return null;
+  }
+};
+
+const resolveUserType = (userData, fallback = 'USER') => (
+  userData?.userType || userData?.user_type || userData?.type || fallback
+);
+
+const buildUserData = ({
+  authUser = null,
+  storedUser = null,
+  fallbackEmail = '',
+  preferences,
+  phase,
+}) => {
+  const resolvedPreferences = preferences ?? storedUser?.preferences ?? {};
+  const resolvedPhase = phase ?? storedUser?.phase ?? 1;
+
+  return {
+    id: authUser?.id ?? storedUser?.id,
+    name: authUser?.name ?? storedUser?.name,
+    email: authUser?.email ?? storedUser?.email ?? fallbackEmail,
+    userType: resolveUserType(authUser, storedUser?.userType || 'USER'),
+    onboardingComplete: resolvedPreferences.onboardingCompleted ?? storedUser?.onboardingComplete ?? false,
+    phase: resolvedPhase,
+    preferences: resolvedPreferences,
+  };
+};
+
+const persistResolvedUser = async (userData) => {
+  await AsyncStorage.setItem(USER_DATA_KEY, JSON.stringify(userData));
+  await AsyncStorage.setItem(PHASE_STORAGE_KEY, JSON.stringify(userData.phase === 2));
+};
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
@@ -24,7 +76,19 @@ export const AuthProvider = ({ children }) => {
 
   const checkStoredToken = async () => {
     try {
-      const token = await AsyncStorage.getItem('jwt_token');
+      let token = await AsyncStorage.getItem(AUTH_TOKEN_KEY);
+      let storedUser = await parseStoredUser();
+
+      if (!token) {
+        try {
+          console.log('[AuthContext] No stored token found, attempting silent sign-in');
+          const restoredSession = await reauthenticateStoredSession();
+          token = restoredSession?.token || null;
+          storedUser = await parseStoredUser();
+        } catch (error) {
+          console.log('[AuthContext] No stored session could be restored');
+        }
+      }
 
       if (!token) {
         console.log('[AuthContext] No stored token found');
@@ -32,10 +96,20 @@ export const AuthProvider = ({ children }) => {
         return;
       }
 
+      if (storedUser) {
+        console.log('[AuthContext] Restoring cached user while refreshing session');
+        setUser(storedUser);
+        setIsAuthenticated(true);
+      }
+
       console.log('[AuthContext] Found stored token, fetching user data...');
 
       try {
-        // Fetch fresh preferences and phase
+        let authUser = storedUser;
+        if (!authUser) {
+          authUser = await validateToken();
+        }
+
         const [preferencesResponse, phaseResponse] = await Promise.all([
           fetchPreferences(),
           fetchPhase()
@@ -43,45 +117,37 @@ export const AuthProvider = ({ children }) => {
 
         const prefs = preferencesResponse?.preferences || {};
         const userPhase = phaseResponse?.phase || 1;
-
-        // Get basic user info from stored data or validate token
-        let storedUser = null;
-        try {
-          const storedUserData = await AsyncStorage.getItem('user_data');
-          storedUser = storedUserData ? JSON.parse(storedUserData) : null;
-        } catch (e) {
-          console.warn('[AuthContext] Could not parse stored user data');
-        }
-
-        // Build user data
-        // Handle different possible userType field names from backend
-        const userType = storedUser?.userType || storedUser?.user_type || storedUser?.type || 'USER';
-
-        const userData = {
-          id: storedUser?.id,
-          name: storedUser?.name,
-          email: storedUser?.email,
-          userType: userType,
-          onboardingComplete: prefs.onboardingCompleted || false,
-          phase: userPhase,
+        const userData = buildUserData({
+          authUser,
+          storedUser,
+          fallbackEmail: storedUser?.email,
           preferences: prefs,
-        };
-
-        console.log('[AuthContext] Restored user type:', userType);
+          phase: userPhase,
+        });
 
         console.log('[AuthContext] User data loaded:', userData);
 
-        // Save updated data
-        await AsyncStorage.setItem('user_data', JSON.stringify(userData));
-        await AsyncStorage.setItem('isPhase2Enabled', JSON.stringify(userPhase === 2));
-
+        await persistResolvedUser(userData);
         setUser(userData);
         setIsAuthenticated(true);
       } catch (error) {
         console.warn('[AuthContext] Failed to fetch user data:', error);
-        // Token is invalid or expired
-        await AsyncStorage.removeItem('jwt_token');
-        await AsyncStorage.removeItem('user_data');
+
+        if (error.isUnauthorized || error.status === 401 || error.status === 498) {
+          await clearStoredSession();
+          await clearStoredCredentials();
+          setUser(null);
+          setIsAuthenticated(false);
+          return;
+        }
+
+        if (storedUser) {
+          console.log('[AuthContext] Keeping cached user session after refresh failure');
+          setUser(storedUser);
+          setIsAuthenticated(true);
+          return;
+        }
+
         setUser(null);
         setIsAuthenticated(false);
       }
@@ -96,122 +162,67 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     try {
-      // Create timeout promise (10 seconds)
-      const timeoutPromise = new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Request timeout')), 10000);
+      const { token, userData } = await authenticateUser(email, password);
+      await AsyncStorage.setItem(AUTH_TOKEN_KEY, token);
+      await persistLoginCredentials(email, password);
+
+      console.log('[AuthContext] Token stored successfully:', {
+        preview: token.substring(0, 20) + '...',
+        length: token.length
       });
 
-      // Create fetch promise
-      const fetchPromise = fetch(`${API_BASE_URL}/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          user: email,
-          password: password,
-        }),
-      });
-
-      // Race between fetch and timeout
-      const response = await Promise.race([fetchPromise, timeoutPromise]);
-
-      // Get response as text first
-      const responseText = await response.text();
-      console.log('Response status:', response.status);
-      console.log('Response text:', responseText);
-
-      if (!response.ok) {
-        // Try to parse error as JSON
+      let resolvedAuthUser = userData;
+      if (!resolvedAuthUser || !resolvedAuthUser.id) {
         try {
-          const errorData = JSON.parse(responseText);
-          return {
-            success: false,
-            error: errorData.message || errorData.error || 'Login failed'
-          };
-        } catch {
-          return {
-            success: false,
-            error: responseText || 'Login failed'
-          };
+          resolvedAuthUser = await validateToken();
+        } catch (error) {
+          console.warn('[AuthContext] Failed to validate token after login:', error);
         }
       }
 
-      // For successful response, check if it's JSON or plain token
-      let token;
-      let data;
-      let userData;
-
-      try {
-        const parsedResponse = JSON.parse(responseText);
-        console.log('[AuthContext] Full login response:', parsedResponse);
-        token = parsedResponse.token;
-        // Check if user data is nested in a 'user' property
-        userData = parsedResponse.user || parsedResponse;
-        console.log('[AuthContext] Extracted userData:', userData);
-        console.log('[AuthContext] userData.userType:', userData?.userType);
-        console.log('[AuthContext] userData.user_type:', userData?.user_type);
-        console.log('[AuthContext] userData.type:', userData?.type);
-        data = parsedResponse;
-      } catch (parseError) {
-        // Response is plain text token
-        token = responseText.trim();
-        data = null;
-        userData = null;
-      }
-
-      // Store JWT token - ensure it's trimmed
-      if (token) {
-        const trimmedToken = token.trim();
-        await AsyncStorage.setItem('jwt_token', trimmedToken);
-        console.log('[AuthContext] Token stored successfully:', {
-          preview: trimmedToken.substring(0, 20) + '...',
-          length: trimmedToken.length
-        });
-      } else {
-        console.warn('[AuthContext] No token received from login response');
-        return {
-          success: false,
-          error: 'No authentication token received from server'
-        };
-      }
-
-      // Fetch preferences and phase from backend
       console.log('[AuthContext] Fetching user preferences and phase...');
 
-      const [preferencesResponse, phaseResponse] = await Promise.all([
-        fetchPreferences(),
-        fetchPhase()
-      ]);
+      let finalUserData;
+      try {
+        const [preferencesResponse, phaseResponse] = await Promise.all([
+          fetchPreferences(),
+          fetchPhase()
+        ]);
 
-      // Unwrap the responses - backend returns { preferences: {...} } and { phase: 1 }
-      const prefs = preferencesResponse?.preferences || {};
-      const userPhase = phaseResponse?.phase || 1;
+        const prefs = preferencesResponse?.preferences || {};
+        const userPhase = phaseResponse?.phase || 1;
 
-      console.log('[AuthContext] Preferences:', prefs);
-      console.log('[AuthContext] Phase:', userPhase);
+        console.log('[AuthContext] Preferences:', prefs);
+        console.log('[AuthContext] Phase:', userPhase);
 
-      // Build final user data
-      // Handle different possible userType field names from backend
-      const userType = userData?.userType || userData?.user_type || userData?.type || 'USER';
+        finalUserData = buildUserData({
+          authUser: resolvedAuthUser,
+          fallbackEmail: email,
+          preferences: prefs,
+          phase: userPhase,
+        });
+      } catch (error) {
+        console.warn('[AuthContext] Failed to refresh profile after login:', error);
 
-      const finalUserData = {
-        id: userData?.id,
-        name: userData?.name,
-        email: userData?.email || email,
-        userType: userType,
-        onboardingComplete: prefs.onboardingCompleted || false,
-        phase: userPhase,
-        preferences: prefs,
-      };
+        if (error.isUnauthorized || error.status === 401 || error.status === 498) {
+          await clearStoredSession();
+          await clearStoredCredentials();
+          return {
+            success: false,
+            error: 'Your session could not be restored. Please try signing in again.'
+          };
+        }
+
+        finalUserData = buildUserData({
+          authUser: resolvedAuthUser,
+          fallbackEmail: email,
+        });
+      }
 
       console.log('[AuthContext] Final user data:', finalUserData);
-      console.log('[AuthContext] User type set to:', userType);
+      console.log('[AuthContext] User type set to:', finalUserData.userType);
 
-      // Save to storage
-      await AsyncStorage.setItem('user_data', JSON.stringify(finalUserData));
-      await AsyncStorage.setItem('isPhase2Enabled', JSON.stringify(userPhase === 2));
-
+      await persistResolvedUser(finalUserData);
       setUser(finalUserData);
       setIsAuthenticated(true);
       return { success: true };
@@ -234,10 +245,12 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const logout = async () => {
+  const logout = async ({ clearCredentials = true } = {}) => {
     try {
-      await AsyncStorage.removeItem('jwt_token');
-      await AsyncStorage.removeItem('user_data');
+      await clearStoredSession();
+      if (clearCredentials) {
+        await clearStoredCredentials();
+      }
       setUser(null);
       setIsAuthenticated(false);
     } catch (error) {
@@ -254,7 +267,7 @@ export const AuthProvider = ({ children }) => {
     });
     setUser(updatedUser);
     try {
-      await AsyncStorage.setItem('user_data', JSON.stringify(updatedUser));
+      await AsyncStorage.setItem(USER_DATA_KEY, JSON.stringify(updatedUser));
       console.log('[AuthContext] User data saved to storage');
     } catch (error) {
       console.error('[AuthContext] Error updating user data:', error);

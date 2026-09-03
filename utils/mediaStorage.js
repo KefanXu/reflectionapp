@@ -69,6 +69,17 @@ export const copyMediaToDocuments = async (sourceUri, mediaType, userId) => {
 };
 
 /**
+ * Persist a recorded audio clip into the user's journal media directory.
+ *
+ * @param {string} sourceUri
+ * @param {string} userId
+ * @returns {Promise<{ localUri: string, mediaType: 'AUDIO' }>}
+ */
+export const saveRecordedAudio = async (sourceUri, userId) => (
+  copyMediaToDocuments(sourceUri, 'AUDIO', userId)
+);
+
+/**
  * Serialise drawn paths as an SVG file and save it to the user's permanent
  * drawings directory. No screenshot capture needed – the SVG is generated from
  * path data.

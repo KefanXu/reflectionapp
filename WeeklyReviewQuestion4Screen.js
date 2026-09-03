@@ -17,6 +17,7 @@ import ScaleVisualizer from './components/ScaleVisualizer';
 import SingleSelectOptions from './components/SingleSelectOptions';
 
 export default function WeeklyReviewQuestion4Screen({
+  activeScale,
   initialAnswer,
   onNext,
   onBack,
@@ -65,7 +66,11 @@ export default function WeeklyReviewQuestion4Screen({
         showsVerticalScrollIndicator={false}
       >
         {/* Scale Visualizer */}
-        <ScaleVisualizer min={1} max={10} steps={1} />
+        <ScaleVisualizer
+          min={activeScale?.min ?? 1}
+          max={activeScale?.max ?? 10}
+          steps={activeScale?.interval ?? 1}
+        />
 
         {/* Question Number */}
         <Text style={styles.questionNumber}>Question 4/4</Text>

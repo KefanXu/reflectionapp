@@ -16,6 +16,7 @@ import Logo from './components/Logo';
 import ReflectionCalendar from './components/ReflectionCalendar';
 import ScaleTrendVisualization from './components/ScaleTrendVisualization';
 import NormalizedValueVisualization from './components/NormalizedValueVisualization';
+import JournalTrendGallery from './components/JournalTrendGallery';
 import colors from './constants/colors';
 import { fetchUserJournals, fetchUserJournalsByMonth, fetchScaleById } from './utils/api';
 
@@ -122,7 +123,7 @@ export default function ParticipantJournalsScreen({ userId, onBack }) {
         'Journal Entry',
         `Date: ${new Date(journalEntry.journalDate).toLocaleDateString()}\n` +
           `Value: ${journalEntry.reportedValue}\n` +
-          `Scale: ${journalEntry.reportingScaleId?.min || 'N/A'} - ${journalEntry.reportingScaleId?.max || 'N/A'}`,
+          `Scale: ${journalEntry.reportingScaleId?.min ?? 'N/A'} - ${journalEntry.reportingScaleId?.max || 'N/A'}`,
         [{ text: 'OK' }]
       );
     }
@@ -164,6 +165,8 @@ export default function ParticipantJournalsScreen({ userId, onBack }) {
 
               {/* Normalized Value Visualization */}
               <NormalizedValueVisualization data={allJournalRecords} />
+
+              <JournalTrendGallery data={allJournalRecords} />
             </>
           )}
         </View>

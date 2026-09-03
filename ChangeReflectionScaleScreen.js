@@ -24,6 +24,7 @@ import { useAuth } from './AuthContext';
 export default function ChangeReflectionScaleScreen({
   onUseSelected,
   onCreateNew,
+  onReviewScale,
   onClose,
 }) {
   const { user } = useAuth();
@@ -241,13 +242,23 @@ export default function ChangeReflectionScaleScreen({
 
       {/* Sticky Footer with buttons */}
       <View style={styles.footer}>
-        <Button variant="secondary" title="Create a new scale" onPress={onCreateNew} />
-        <Button
-          variant="primary"
-          title={isSubmitting ? "Updating..." : "Use selected"}
-          onPress={handleUseSelected}
-          disabled={!selectedScaleId || isSubmitting || isLoading}
-        />
+        {onReviewScale ? (
+          <Button
+            variant="primary"
+            title="Review my reflection scale"
+            onPress={onReviewScale}
+          />
+        ) : (
+          <>
+            <Button variant="secondary" title="Create a new scale" onPress={onCreateNew} />
+            <Button
+              variant="primary"
+              title={isSubmitting ? "Updating..." : "Use selected"}
+              onPress={handleUseSelected}
+              disabled={!selectedScaleId || isSubmitting || isLoading}
+            />
+          </>
+        )}
       </View>
 
       {/* Scale Reviews Drawer */}

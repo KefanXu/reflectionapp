@@ -21,6 +21,7 @@ import colors from './constants/colors';
 
 export default function DescriptionScreen({ onSave, onBack, onClose, initialDescription = '' }) {
   const [description, setDescription] = useState(initialDescription);
+  const [isInputFocused, setIsInputFocused] = useState(false);
 
   const handleSave = () => {
     Keyboard.dismiss();
@@ -65,12 +66,27 @@ export default function DescriptionScreen({ onSave, onBack, onClose, initialDesc
           
           {/* Text Input Area */}
           <View style={styles.inputContainer}>
+            <View style={styles.inputToolbar}>
+              <View style={styles.toolbarSpacer} />
+              {isInputFocused ? (
+                <TouchableOpacity
+                  onPress={handleDismissKeyboard}
+                  style={styles.dismissKeyboardButton}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="checkmark" size={16} color={colors.primaryDark} />
+                  <Text style={styles.dismissKeyboardText}>Done</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
             <TextInput
               style={styles.textInput}
               placeholder="Write a note"
               placeholderTextColor={colors.textLight}
               value={description}
               onChangeText={setDescription}
+              onFocus={() => setIsInputFocused(true)}
+              onBlur={() => setIsInputFocused(false)}
               multiline={true}
               textAlignVertical="top"
               autoFocus={true}
@@ -120,6 +136,29 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 0,
     elevation: 5,
+  },
+  inputToolbar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  toolbarSpacer: {
+    flex: 1,
+  },
+  dismissKeyboardButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.primaryLight,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  dismissKeyboardText: {
+    marginLeft: 6,
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.primaryDark,
   },
   textInput: {
     flex: 1,

@@ -15,6 +15,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import ScaleVisualizer from './components/ScaleVisualizer';
 import MediaSelectionScreen from './MediaSelectionScreen';
+import AudioRecordingScreen from './AudioRecordingScreen';
 import TagSelectionScreen from './TagSelectionScreen';
 import DescriptionScreen from './DescriptionScreen';
 import DrawingScreen from './DrawingScreen';
@@ -25,62 +26,77 @@ import colors from './constants/colors';
 import { createJournalEntry, updateJournalEntry } from './utils/api';
 import { useAuth } from './AuthContext';
 
+const getDefaultSelectedOptions = () => ({
+  media: false,
+  audio: false,
+  tags: false,
+  description: false,
+  drawing: false,
+});
+
 export default function MoodDetailsScreen({ moodValue, activeScale, initialData, isEdit, journalId, onNext, onBack, onClose }) {
   const { user } = useAuth();
   const userId = user?.id;
 
-  const [selectedOptions, setSelectedOptions] = useState({
-    media: false,
-    tags: false,
-    description: false,
-    drawing: false,
-  });
+  const [selectedOptions, setSelectedOptions] = useState(getDefaultSelectedOptions());
   const [showMediaSelection, setShowMediaSelection] = useState(false);
+  const [showAudioRecording, setShowAudioRecording] = useState(false);
   const [showTagSelection, setShowTagSelection] = useState(false);
   const [showDescription, setShowDescription] = useState(false);
   const [showDrawing, setShowDrawing] = useState(false);
-  const [mediaData, setMediaData] = useState(null);
-  const [tagData, setTagData] = useState(null);
-  const [descriptionData, setDescriptionData] = useState(null);
+  const [mediaData, setMediaData] = useState([]);
+  const [audioData, setAudioData] = useState(null);
+  const [tagData, setTagData] = useState([]);
+  const [descriptionData, setDescriptionData] = useState('');
   const [drawingData, setDrawingData] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Pre-populate form when editing
   useEffect(() => {
-    if (initialData) {
-      console.log('Pre-populating mood details with initial data:', initialData);
-
-      if (initialData.description) {
-        setDescriptionData(initialData.description);
-        setSelectedOptions(prev => ({ ...prev, description: true }));
-      }
-
-      if (initialData.tags && initialData.tags.length > 0) {
-        setTagData(initialData.tags);
-        setSelectedOptions(prev => ({ ...prev, tags: true }));
-      }
-
-      if (initialData.mediaLinks && initialData.mediaLinks.length > 0) {
-        // Separate drawing links from regular media links
-        const drawingLink = initialData.mediaLinks.find(m => m.mediaType === 'DRAWING');
-        const regularMedia = initialData.mediaLinks.find(m => m.mediaType !== 'DRAWING');
-
-        if (regularMedia) {
-          setMediaData({ mediaLink: regularMedia.mediaLink, mediaType: regularMedia.mediaType });
-          setSelectedOptions(prev => ({ ...prev, media: true }));
-        }
-
-        if (drawingLink) {
-          setDrawingData({ mediaLink: drawingLink.mediaLink, mediaType: drawingLink.mediaType, hasContent: true });
-          setSelectedOptions(prev => ({ ...prev, drawing: true }));
-        }
-      }
+    if (!initialData) {
+      setMediaData([]);
+      setAudioData(null);
+      setTagData([]);
+      setDescriptionData('');
+      setDrawingData(null);
+      setSelectedOptions(getDefaultSelectedOptions());
+      return;
     }
+
+    console.log('Pre-populating mood details with initial data:', initialData);
+
+    const nextDescription = typeof initialData.description === 'string' ? initialData.description : '';
+    const nextTags = Array.isArray(initialData.tags) ? initialData.tags : [];
+    const mediaLinks = Array.isArray(initialData.mediaLinks) ? initialData.mediaLinks : [];
+    const nextMedia = mediaLinks
+      .filter((item) => item?.mediaLink && item?.mediaType && item.mediaType !== 'DRAWING' && item.mediaType !== 'AUDIO')
+      .map((item) => ({ mediaLink: item.mediaLink, mediaType: item.mediaType }));
+    const nextAudio = mediaLinks.find((item) => item?.mediaLink && item?.mediaType === 'AUDIO') || null;
+    const nextDrawing = mediaLinks.find((item) => item?.mediaLink && item?.mediaType === 'DRAWING') || null;
+
+    setDescriptionData(nextDescription);
+    setTagData(nextTags);
+    setMediaData(nextMedia);
+    setAudioData(nextAudio ? { mediaLink: nextAudio.mediaLink, mediaType: nextAudio.mediaType } : null);
+    setDrawingData(nextDrawing ? {
+      mediaLink: nextDrawing.mediaLink,
+      mediaType: nextDrawing.mediaType,
+      hasContent: true,
+    } : null);
+    setSelectedOptions({
+      media: nextMedia.length > 0,
+      audio: !!nextAudio?.mediaLink,
+      tags: nextTags.length > 0,
+      description: nextDescription.trim().length > 0,
+      drawing: !!nextDrawing?.mediaLink,
+    });
   }, [initialData]);
 
   const handleOptionToggle = (option) => {
     if (option === 'media') {
       setShowMediaSelection(true);
+    } else if (option === 'audio') {
+      setShowAudioRecording(true);
     } else if (option === 'tags') {
       setShowTagSelection(true);
     } else if (option === 'description') {
@@ -121,10 +137,12 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
 
     try {
       // Build the mediaLinks array from local file paths
-      const mediaLinks = [];
+      const mediaLinks = mediaData
+        .filter((item) => item?.mediaLink && item?.mediaType)
+        .map((item) => ({ mediaLink: item.mediaLink, mediaType: item.mediaType }));
 
-      if (mediaData?.mediaLink) {
-        mediaLinks.push({ mediaLink: mediaData.mediaLink, mediaType: mediaData.mediaType });
+      if (audioData?.mediaLink) {
+        mediaLinks.push({ mediaLink: audioData.mediaLink, mediaType: audioData.mediaType });
       }
 
       if (drawingData?.mediaLink) {
@@ -138,11 +156,11 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         journalDate: (isEdit && initialData?.journalDate) || new Date().toISOString(),
       };
 
-      if (descriptionData && descriptionData.trim() !== '') {
-        journalData.description = descriptionData;
+      if (descriptionData.trim() !== '') {
+        journalData.description = descriptionData.trim();
       }
 
-      if (tagData && tagData.length > 0) {
+      if (tagData.length > 0) {
         journalData.tags = tagData;
       }
 
@@ -167,9 +185,15 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
       onNext({
         success: true,
         journalId: response._id,
+        journal: {
+          ...journalData,
+          ...response,
+          _id: response?._id || response?.id || journalId,
+        },
         moodValue,
         selectedOptions,
         mediaData,
+        audioData,
         tagData,
         descriptionData,
         drawingData,
@@ -202,12 +226,28 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   };
 
   const handleMediaSelectionSave = (data) => {
-    // data is { mediaLink, mediaType } or null (user skipped)
-    if (data) {
-      setMediaData({ mediaLink: data.mediaLink, mediaType: data.mediaType });
-      setSelectedOptions(prev => ({ ...prev, media: true }));
-    }
+    const nextMediaData = Array.isArray(data)
+      ? data.filter((item) => item?.mediaLink && item?.mediaType)
+      : [];
+
+    setMediaData(nextMediaData);
+    setSelectedOptions(prev => ({ ...prev, media: nextMediaData.length > 0 }));
     setShowMediaSelection(false);
+  };
+
+  const handleAudioRecordingBack = () => {
+    setShowAudioRecording(false);
+  };
+
+  const handleAudioRecordingClose = () => {
+    setShowAudioRecording(false);
+  };
+
+  const handleAudioRecordingSave = (data) => {
+    const nextAudioData = data?.mediaLink ? { mediaLink: data.mediaLink, mediaType: data.mediaType } : null;
+    setAudioData(nextAudioData);
+    setSelectedOptions(prev => ({ ...prev, audio: !!nextAudioData?.mediaLink }));
+    setShowAudioRecording(false);
   };
 
   const handleTagSelectionBack = () => {
@@ -219,10 +259,11 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   };
 
   const handleTagSelectionSave = (data) => {
-    setTagData(data.tags);
+    const nextTags = Array.isArray(data.tags) ? data.tags : [];
+    setTagData(nextTags);
     setSelectedOptions(prev => ({
       ...prev,
-      tags: true,
+      tags: nextTags.length > 0,
     }));
     setShowTagSelection(false);
   };
@@ -236,10 +277,11 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
   };
 
   const handleDescriptionSave = (data) => {
-    setDescriptionData(data.description);
+    const nextDescription = typeof data.description === 'string' ? data.description : '';
+    setDescriptionData(nextDescription);
     setSelectedOptions(prev => ({
       ...prev,
-      description: true,
+      description: nextDescription.trim().length > 0,
     }));
     setShowDescription(false);
   };
@@ -254,18 +296,16 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
 
   const handleDrawingSave = (data) => {
     // data.drawing is { mediaLink, mediaType, hasContent } or null
-    if (data.drawing) {
-      setDrawingData(data.drawing);
-      setSelectedOptions(prev => ({ ...prev, drawing: true }));
-    }
+    const nextDrawing = data.drawing?.mediaLink ? data.drawing : null;
+    setDrawingData(nextDrawing);
+    setSelectedOptions(prev => ({ ...prev, drawing: !!nextDrawing?.mediaLink }));
     setShowDrawing(false);
   };
 
   const renderOptionButton = (icon, text, option, isSelected) => {
-    // Show media thumbnail for 'media', tag names for 'tags', checkmark for others
-    const previewItem = option === 'media' ? mediaData : null;
-    const hasPreview = isSelected && previewItem?.mediaLink;
-    const hasTags = option === 'tags' && isSelected && tagData && tagData.length > 0;
+    const hasMediaPreview = option === 'media' && mediaData.length > 0;
+    const hasAudioPreview = option === 'audio' && !!audioData?.mediaLink;
+    const hasTags = option === 'tags' && tagData.length > 0;
 
     return (
       <TouchableOpacity
@@ -287,14 +327,29 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
           ]}>
             {text}
           </Text>
-          {hasPreview ? (
-            <LocalMediaViewer
-              mediaLink={previewItem.mediaLink}
-              mediaType={previewItem.mediaType}
-              style={styles.mediaThumbnail}
-              imageStyle={styles.mediaThumbnailImage}
-              compact
-            />
+          {hasMediaPreview ? (
+            <View style={styles.mediaPreviewGroup}>
+              {mediaData.slice(0, 2).map((item, index) => (
+                <LocalMediaViewer
+                  key={`${item.mediaLink}-${index}`}
+                  mediaLink={item.mediaLink}
+                  mediaType={item.mediaType}
+                  style={styles.mediaThumbnail}
+                  imageStyle={styles.mediaThumbnailImage}
+                  compact
+                />
+              ))}
+              {mediaData.length > 2 ? (
+                <View style={styles.moreMediaBadge}>
+                  <Text style={styles.moreMediaBadgeText}>+{mediaData.length - 2}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : hasAudioPreview ? (
+            <View style={styles.audioPreviewBadge}>
+              <Ionicons name="mic" size={16} color={colors.primaryDark} />
+              <Text style={styles.audioPreviewText}>Voice note</Text>
+            </View>
           ) : !hasTags && isSelected ? (
             <Ionicons
               name="checkmark-circle"
@@ -303,6 +358,14 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
             />
           ) : null}
         </View>
+        {hasMediaPreview ? (
+          <Text style={styles.optionHelperText}>
+            {mediaData.length} {mediaData.length === 1 ? 'attachment' : 'attachments'} selected
+          </Text>
+        ) : null}
+        {hasAudioPreview ? (
+          <Text style={styles.optionHelperText}>One voice note recorded</Text>
+        ) : null}
         {hasTags && (
           <View style={styles.tagPreviewContainer}>
             {tagData.slice(0, 3).map((tag, index) => (
@@ -343,7 +406,7 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         onSave={handleDescriptionSave}
         onBack={handleDescriptionBack}
         onClose={handleDescriptionClose}
-        initialDescription={descriptionData || ''}
+        initialDescription={descriptionData}
       />
     );
   }
@@ -355,7 +418,20 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         onSave={handleTagSelectionSave}
         onBack={handleTagSelectionBack}
         onClose={handleTagSelectionClose}
-        initialTags={tagData || []}
+        initialTags={tagData}
+      />
+    );
+  }
+
+  // Show audio recording screen if active
+  if (showAudioRecording) {
+    return (
+      <AudioRecordingScreen
+        initialAudio={audioData}
+        userId={userId}
+        onSave={handleAudioRecordingSave}
+        onBack={handleAudioRecordingBack}
+        onClose={handleAudioRecordingClose}
       />
     );
   }
@@ -410,6 +486,7 @@ export default function MoodDetailsScreen({ moodValue, activeScale, initialData,
         {/* Option Buttons */}
         <View style={styles.optionsContainer}>
           {renderOptionButton('image-outline', 'Add media', 'media', selectedOptions.media)}
+          {renderOptionButton('mic-outline', 'Add a voice note', 'audio', selectedOptions.audio)}
           {renderOptionButton('pricetags-outline', 'Add tags', 'tags', selectedOptions.tags)}
           {renderOptionButton('document-text-outline', 'Add a description', 'description', selectedOptions.description)}
           {renderOptionButton('brush-outline', 'Add a drawing or a sketch', 'drawing', selectedOptions.drawing)}
@@ -527,6 +604,45 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 6,
+  },
+  mediaPreviewGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  moreMediaBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 6,
+    backgroundColor: colors.gray100,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  moreMediaBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
+  audioPreviewBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.primaryLight,
+  },
+  audioPreviewText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primaryDark,
+  },
+  optionHelperText: {
+    marginTop: 12,
+    marginLeft: 32,
+    fontSize: 12,
+    color: colors.textTertiary,
+    fontWeight: '500',
   },
   tagPreviewContainer: {
     flexDirection: 'row',

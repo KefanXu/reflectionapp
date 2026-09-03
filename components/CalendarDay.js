@@ -1,18 +1,5 @@
 import React from 'react';
-import { StyleSheet, View, TouchableOpacity } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
-
-const CheckIcon = ({ color = '#111827' }) => (
-  <Svg width="14" height="14" viewBox="0 0 22 22" fill="none">
-    <Path
-      d="M18.3333 5.5L8.24996 15.5833L3.66663 11"
-      stroke={color}
-      strokeWidth="3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </Svg>
-);
+import { StyleSheet, View, TouchableOpacity, Text } from 'react-native';
 
 export default function CalendarDay({
   isCompleted,
@@ -22,6 +9,8 @@ export default function CalendarDay({
   isToday,
   isFuture,
   isPast,
+  scoreDisplay,
+  hasMultipleEntries,
   onPress
 }) {
   const getCircleStyle = () => {
@@ -59,10 +48,6 @@ export default function CalendarDay({
     return styles.dayContainer;
   };
 
-  const getCheckColor = () => {
-    return '#111827'; // Dark checkmark for all completed days (both journal and reflection)
-  };
-
   const getReviewIndicatorColor = () => {
     if (isReviewCompleted) {
       return '#10B981'; // Dark green for completed reviews (colors.success)
@@ -82,7 +67,24 @@ export default function CalendarDay({
         onPress={onPress}
         disabled={!onPress}
       >
-        {isCompleted && <CheckIcon color={getCheckColor()} />}
+        {isCompleted ? (
+          <View style={styles.completedContent}>
+            {hasMultipleEntries ? (
+              <Text style={styles.multipleEntriesIndicator}>...</Text>
+            ) : null}
+            <Text
+              style={[
+                styles.scoreText,
+                hasMultipleEntries && styles.scoreTextWithIndicator,
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+            >
+              {scoreDisplay || '--'}
+            </Text>
+          </View>
+        ) : null}
       </TouchableOpacity>
       {isReviewDay && (
         <View style={[styles.reviewIndicator, { backgroundColor: getReviewIndicatorColor() }]} />
@@ -112,8 +114,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  completedContent: {
+    width: '100%',
+    height: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 2,
+  },
+  multipleEntriesIndicator: {
+    position: 'absolute',
+    top: 2,
+    fontSize: 10,
+    lineHeight: 10,
+    fontWeight: '700',
+    color: '#111827',
+    letterSpacing: 0.4,
+  },
+  scoreText: {
+    fontSize: 10,
+    lineHeight: 12,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+    width: '100%',
+  },
+  scoreTextWithIndicator: {
+    marginTop: 6,
+  },
   completedDay: {
-    backgroundColor: '#A7D9A5', // Green for completed days with checkmark
+    backgroundColor: '#A7D9A5', // Green for completed days with score
   },
   pastDay: {
     backgroundColor: '#E5E7EB', // Light grey for past days (not completed)
