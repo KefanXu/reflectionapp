@@ -48,6 +48,19 @@ function QuestionMiniBars({ questionAverages }) {
   );
 }
 
+const formatCreatedDate = (dateString) => {
+  if (!dateString) return null;
+  const date = new Date(dateString);
+  if (isNaN(date.getTime())) return null;
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
 function ComparisonRow({ item, rank, bestScale, comparisonMode }) {
   const deltaLabel = getDeltaLabel(item, bestScale);
   const metaParts = [
@@ -66,6 +79,8 @@ function ComparisonRow({ item, rank, bestScale, comparisonMode }) {
     metaParts.push('Active');
   }
 
+  const createdLabel = formatCreatedDate(item.createdAt);
+
   return (
     <View style={[styles.comparisonRow, rank === 1 && item.reviewCount > 0 && styles.comparisonRowTop]}>
       <View style={styles.comparisonHeader}>
@@ -78,6 +93,12 @@ function ComparisonRow({ item, rank, bestScale, comparisonMode }) {
             <Text style={styles.overallScore}>{formatAverage(item.overallAverage)}</Text>
           </View>
           <Text style={styles.comparisonMeta}>{metaParts.join(' · ')}</Text>
+          {createdLabel ? (
+            <View style={styles.createdRow}>
+              <Ionicons name="time-outline" size={12} color={colors.textTertiary} />
+              <Text style={styles.createdText}>Created {createdLabel}</Text>
+            </View>
+          ) : null}
           {deltaLabel ? (
             <Text style={[styles.deltaLabel, rank === 1 && styles.deltaLabelTop]}>
               {deltaLabel}
@@ -333,6 +354,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textTertiary,
     marginTop: 2,
+  },
+  createdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+  },
+  createdText: {
+    fontSize: 11,
+    color: colors.textTertiary,
   },
   deltaLabel: {
     fontSize: 12,

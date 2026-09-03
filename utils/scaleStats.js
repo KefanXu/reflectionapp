@@ -74,13 +74,14 @@ export const formatScaleConfigLabel = (scaleLike) => {
   return `Max ${max} · step ${interval}`;
 };
 
-const createComparisonBucket = ({ key, label, max, interval, isActive = false, scaleCount = 0 }) => ({
+const createComparisonBucket = ({ key, label, max, interval, isActive = false, scaleCount = 0, createdAt = null }) => ({
   key,
   label,
   max,
   interval,
   isActive,
   scaleCount,
+  createdAt,
   reviewCount: 0,
   questionStats: createEmptyQuestionStats(),
 });
@@ -148,6 +149,7 @@ const finalizeComparison = (bucket) => {
     interval: bucket.interval,
     isActive: !!bucket.isActive,
     scaleCount: bucket.scaleCount || 0,
+    createdAt: bucket.createdAt || null,
     reviewCount: bucket.reviewCount,
     overallAverage: roundAverage(responseSum, responseCount),
     questionAverages: questionStats.map((question) => question.average),
@@ -195,6 +197,7 @@ export const computeScaleStats = (scales, reviews) => {
       interval: scale.interval,
       isActive: isActiveScale(scale),
       scaleCount: 1,
+      createdAt: scale.created || scale.createdAt || scale.time || null,
     }));
   }
 
@@ -277,6 +280,11 @@ export const mergeScaleStats = (statsList) => {
       const bucket = comparisonsByConfig.get(configKey);
       bucket.scaleCount += comparison.scaleCount || 0;
       bucket.reviewCount += comparison.reviewCount || 0;
+      if (comparison.createdAt) {
+        if (!bucket.createdAt || new Date(comparison.createdAt) < new Date(bucket.createdAt)) {
+          bucket.createdAt = comparison.createdAt;
+        }
+      }
       mergeQuestionStatsInto(bucket.questionStats, comparison.questionStats);
     });
   }

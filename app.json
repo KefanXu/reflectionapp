@@ -53,7 +53,8 @@
           "microphonePermission": "Allow $(PRODUCT_NAME) to record voice notes for journal entries."
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {
