@@ -11,12 +11,13 @@ import {
   SafeAreaView,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import Logo from './components/Logo';
-import Button from './components/Button';
 import AnnotationUsageStatsCard from './components/AnnotationUsageStatsCard';
 import ScaleUsageStatsCard from './components/ScaleUsageStatsCard';
 import ReportUsageStatsCard from './components/ReportUsageStatsCard';
+import WeeklyScaleTimelineCard from './components/WeeklyScaleTimelineCard';
+import PinnableCardTitle from './components/PinnableCardTitle';
 import colors from './constants/colors';
+import usePinnedCards from './hooks/usePinnedCards';
 import {
   fetchUserById,
   fetchUserJournals,
@@ -26,12 +27,18 @@ import {
 import { computeAnnotationStats } from './utils/annotationStats';
 import { computeScaleStats } from './utils/scaleStats';
 import { computeReportStats } from './utils/reportStats';
+import { computeWeeklyScaleTimeline } from './utils/weeklyScaleTimeline';
+
+const PARTICIPANT_CARD_ORDER = ['timeline', 'reports', 'annotations', 'scales', 'data'];
 
 export default function ParticipantDetailsScreen({
   userId,
   onBack,
   onViewJournals,
   onViewScales,
+  isExcluded = false,
+  onExclude,
+  onInclude,
 }) {
   const [userDetails, setUserDetails] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -39,7 +46,12 @@ export default function ParticipantDetailsScreen({
   const [annotationStats, setAnnotationStats] = useState(null);
   const [scaleStats, setScaleStats] = useState(null);
   const [reportStats, setReportStats] = useState(null);
+  const [weeklyTimeline, setWeeklyTimeline] = useState(null);
   const [isLoadingStats, setIsLoadingStats] = useState(true);
+  const { orderedIds: participantCardOrder, isPinned, togglePin } = usePinnedCards(
+    'participant',
+    PARTICIPANT_CARD_ORDER,
+  );
 
   useEffect(() => {
     loadUserDetails();
@@ -60,9 +72,10 @@ export default function ParticipantDetailsScreen({
 
       console.log('User details:', details);
       setUserDetails(details);
-      setAnnotationStats(computeAnnotationStats(journals));
+      setAnnotationStats(computeAnnotationStats(journals, scales));
       setScaleStats(computeScaleStats(scales, reviews));
       setReportStats(computeReportStats(journals, scales));
+      setWeeklyTimeline(computeWeeklyScaleTimeline(scales, journals, reviews));
     } catch (error) {
       console.error('Error loading user details:', error);
       setHasError(true);
@@ -126,69 +139,132 @@ export default function ParticipantDetailsScreen({
                 <Text style={styles.userIdLabel}>User ID: </Text>
                 <Text style={styles.userIdValue}>{userId}</Text>
               </View>
+
+              {isExcluded ? (
+                <View style={styles.excludedBanner}>
+                  <Ionicons name="eye-off-outline" size={16} color={colors.primaryDark} />
+                  <Text style={styles.excludedBannerText}>
+                    This participant is excluded from overview stats
+                  </Text>
+                </View>
+              ) : null}
+
+              <TouchableOpacity
+                style={[
+                  styles.excludeToggleButton,
+                  isExcluded && styles.includeToggleButton,
+                ]}
+                onPress={isExcluded ? onInclude : onExclude}
+              >
+                <Ionicons
+                  name={isExcluded ? 'eye-outline' : 'eye-off-outline'}
+                  size={18}
+                  color={isExcluded ? colors.primary : colors.white}
+                />
+                <Text
+                  style={[
+                    styles.excludeToggleButtonText,
+                    isExcluded && styles.includeToggleButtonText,
+                  ]}
+                >
+                  {isExcluded ? 'Include in overview' : 'Exclude from overview'}
+                </Text>
+              </TouchableOpacity>
             </>
           )}
         </View>
 
-        {/* Per-user report stats */}
-        {!isLoading && !hasError && (
-          <ReportUsageStatsCard
-            title="Reports for this participant"
-            stats={reportStats}
-            isLoading={isLoadingStats}
-          />
-        )}
+        {/* Participant stats cards (pin order persisted) */}
+        {!isLoading && !hasError && participantCardOrder.map((cardId) => {
+          if (cardId === 'timeline') {
+            return (
+              <WeeklyScaleTimelineCard
+                key="timeline"
+                title="Weekly scale timeline"
+                timeline={weeklyTimeline}
+                isLoading={isLoadingStats}
+                isPinned={isPinned('timeline')}
+                onTogglePin={() => togglePin('timeline')}
+              />
+            );
+          }
+          if (cardId === 'reports') {
+            return (
+              <ReportUsageStatsCard
+                key="reports"
+                title="Reports for this participant"
+                stats={reportStats}
+                isLoading={isLoadingStats}
+                isPinned={isPinned('reports')}
+                onTogglePin={() => togglePin('reports')}
+              />
+            );
+          }
+          if (cardId === 'annotations') {
+            return (
+              <AnnotationUsageStatsCard
+                key="annotations"
+                title="Annotation usage for this participant"
+                stats={annotationStats}
+                isLoading={isLoadingStats}
+                exportScope="participant"
+                isPinned={isPinned('annotations')}
+                onTogglePin={() => togglePin('annotations')}
+              />
+            );
+          }
+          if (cardId === 'scales') {
+            return (
+              <ScaleUsageStatsCard
+                key="scales"
+                title="Scale usage & ratings for this participant"
+                stats={scaleStats}
+                isLoading={isLoadingStats}
+                isPinned={isPinned('scales')}
+                onTogglePin={() => togglePin('scales')}
+              />
+            );
+          }
+          if (cardId === 'data') {
+            return (
+              <View key="data" style={styles.section}>
+                <PinnableCardTitle
+                  title="View Participant Data"
+                  isPinned={isPinned('data')}
+                  onTogglePin={() => togglePin('data')}
+                  titleStyle={styles.sectionTitle}
+                />
 
-        {/* Per-user annotation stats */}
-        {!isLoading && !hasError && (
-          <AnnotationUsageStatsCard
-            title="Annotation usage for this participant"
-            stats={annotationStats}
-            isLoading={isLoadingStats}
-          />
-        )}
+                <TouchableOpacity style={styles.optionCard} onPress={onViewJournals}>
+                  <View style={styles.optionIcon}>
+                    <MaterialCommunityIcons name="book-open-page-variant" size={28} color={colors.primary} />
+                  </View>
+                  <View style={styles.optionInfo}>
+                    <Text style={styles.optionTitle}>Journal Entries</Text>
+                    <Text style={styles.optionDescription}>
+                      View reported values in calendar format
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={24} color={colors.textTertiary} />
+                </TouchableOpacity>
 
-        {/* Per-user scale usage & ratings */}
-        {!isLoading && !hasError && (
-          <ScaleUsageStatsCard
-            title="Scale usage & ratings for this participant"
-            stats={scaleStats}
-            isLoading={isLoadingStats}
-          />
-        )}
-
-        {/* Navigation Options */}
-        {!isLoading && !hasError && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>View Participant Data</Text>
-
-            <TouchableOpacity style={styles.optionCard} onPress={onViewJournals}>
-              <View style={styles.optionIcon}>
-                <MaterialCommunityIcons name="book-open-page-variant" size={28} color={colors.primary} />
+                <TouchableOpacity style={styles.optionCard} onPress={onViewScales}>
+                  <View style={styles.optionIcon}>
+                    <MaterialCommunityIcons name="chart-line" size={28} color={colors.primary} />
+                  </View>
+                  <View style={styles.optionInfo}>
+                    <Text style={styles.optionTitle}>Scales & Reviews</Text>
+                    <Text style={styles.optionDescription}>
+                      View all scales and scale review responses
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={24} color={colors.textTertiary} />
+                </TouchableOpacity>
               </View>
-              <View style={styles.optionInfo}>
-                <Text style={styles.optionTitle}>Journal Entries</Text>
-                <Text style={styles.optionDescription}>
-                  View reported values in calendar format
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color={colors.textTertiary} />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.optionCard} onPress={onViewScales}>
-              <View style={styles.optionIcon}>
-                <MaterialCommunityIcons name="chart-line" size={28} color={colors.primary} />
-              </View>
-              <View style={styles.optionInfo}>
-                <Text style={styles.optionTitle}>Scales & Reviews</Text>
-                <Text style={styles.optionDescription}>
-                  View all scales and scale review responses
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={24} color={colors.textTertiary} />
-            </TouchableOpacity>
-          </View>
-        )}
+            );
+          }
+          return null;
+        })}
         </ScrollView>
       </View>
     </SafeAreaView>
@@ -249,7 +325,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     color: colors.textPrimary,
-    marginBottom: 16,
+    marginBottom: 0,
   },
   loadingContainer: {
     paddingVertical: 40,
@@ -332,6 +408,46 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: colors.textSecondary,
+  },
+  excludedBanner: {
+    marginTop: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: colors.primaryLight,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
+  excludedBannerText: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    color: colors.primaryDark,
+    textAlign: 'center',
+  },
+  excludeToggleButton: {
+    marginTop: 16,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+  },
+  includeToggleButton: {
+    backgroundColor: colors.primaryLight,
+  },
+  excludeToggleButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.white,
+  },
+  includeToggleButtonText: {
+    color: colors.primary,
   },
   optionCard: {
     flexDirection: 'row',

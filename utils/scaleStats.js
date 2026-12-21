@@ -83,8 +83,23 @@ const createComparisonBucket = ({ key, label, max, interval, isActive = false, s
   scaleCount,
   createdAt,
   reviewCount: 0,
+  participantsById: new Map(),
   questionStats: createEmptyQuestionStats(),
 });
+
+const addParticipantToBucket = (bucket, participant) => {
+  if (!participant?.id) return;
+  bucket.participantsById.set(String(participant.id), {
+    id: String(participant.id),
+    name: participant.name || `User ${participant.id}`,
+  });
+};
+
+const finalizeParticipants = (participantsById) => (
+  [...(participantsById?.values?.() || [])].sort((a, b) =>
+    String(a.name).localeCompare(String(b.name))
+  )
+);
 
 const addReviewToBucket = (bucket, review) => {
   bucket.reviewCount += 1;
@@ -141,6 +156,7 @@ const getBucketResponseTotals = (questionStats) => {
 const finalizeComparison = (bucket) => {
   const questionStats = finalizeQuestionStats(bucket.questionStats);
   const { responseSum, responseCount } = getBucketResponseTotals(bucket.questionStats);
+  const participants = finalizeParticipants(bucket.participantsById);
 
   return {
     key: bucket.key,
@@ -154,6 +170,8 @@ const finalizeComparison = (bucket) => {
     overallAverage: roundAverage(responseSum, responseCount),
     questionAverages: questionStats.map((question) => question.average),
     questionStats,
+    participants,
+    participantCount: participants.length,
   };
 };
 
@@ -246,6 +264,9 @@ export const computeScaleStats = (scales, reviews) => {
 /**
  * Merge per-user scale stats into cohort totals.
  * Comparisons are grouped by scale configuration so researchers can compare configs.
+ * When each stats item includes `participant: { id, name }`, unique participants who
+ * used each config (owned a matching scale) are collected — scoped to whatever
+ * statsList is passed in (e.g. currently visible / non-excluded participants).
  */
 export const mergeScaleStats = (statsList) => {
   const validStats = (statsList || []).filter(Boolean);
@@ -286,6 +307,11 @@ export const mergeScaleStats = (statsList) => {
         }
       }
       mergeQuestionStatsInto(bucket.questionStats, comparison.questionStats);
+
+      // Count this participant if they own at least one scale with this config
+      if ((comparison.scaleCount || 0) > 0 && stats.participant) {
+        addParticipantToBucket(bucket, stats.participant);
+      }
     });
   }
 

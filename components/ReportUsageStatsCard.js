@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
+import PinnableCardTitle from './PinnableCardTitle';
 
 const formatPercent = (count, total) => {
   if (!total || total === 0) return '0%';
@@ -29,7 +30,21 @@ const formatDelta = (delta) => {
   return `${sign}${Math.round(delta * 100)}%`;
 };
 
-function ComparisonRow({ item, rank }) {
+function ComparisonRow({ item, rank, isCohort }) {
+  const metaParts = [
+    `${item.reportCount} report${item.reportCount === 1 ? '' : 's'}`,
+  ];
+
+  if (isCohort && item.participantCount > 0) {
+    metaParts.unshift(
+      `${item.participantCount} participant${item.participantCount === 1 ? '' : 's'}`
+    );
+  }
+
+  if (item.isActive) {
+    metaParts.push('Active');
+  }
+
   return (
     <View style={[styles.comparisonRow, rank === 1 && item.reportCount > 0 && styles.comparisonRowTop]}>
       <View style={styles.comparisonHeader}>
@@ -39,18 +54,31 @@ function ComparisonRow({ item, rank }) {
         <View style={styles.comparisonMain}>
           <View style={styles.comparisonTitleRow}>
             <Text style={styles.comparisonLabel}>{item.label}</Text>
-            <Text style={styles.overallScore}>{formatAvgScore(item.avgNormalized)}</Text>
+            <View style={styles.avgScoreBlock}>
+              <Text style={styles.overallScore}>{formatAvgScore(item.avgNormalized)}</Text>
+              <Text style={styles.avgScoreCaption}>avg score</Text>
+            </View>
           </View>
-          <Text style={styles.comparisonMeta}>
-            {item.reportCount} report{item.reportCount === 1 ? '' : 's'}
-            {item.avgRaw != null ? ` · avg ${Math.round(item.avgRaw)}` : ''}
-            {item.isActive ? ' · Active' : ''}
-          </Text>
-          {item.rawMin != null && item.rawMax != null && (
+          <Text style={styles.comparisonMeta}>{metaParts.join(' · ')}</Text>
+          {item.avgRaw != null ? (
             <Text style={styles.comparisonRange}>
-              Range: {item.rawMin}–{item.rawMax}
+              Avg raw score: {Number(item.avgRaw).toFixed(1)}
+              {item.max != null ? ` / ${item.max}` : ''}
             </Text>
-          )}
+          ) : null}
+          {item.rawMin != null && item.rawMax != null ? (
+            <View style={styles.minMaxRow}>
+              <View style={styles.minMaxItem}>
+                <Text style={styles.minMaxLabel}>Min reported</Text>
+                <Text style={styles.minMaxValue}>{item.rawMin}</Text>
+              </View>
+              <View style={styles.minMaxDivider} />
+              <View style={styles.minMaxItem}>
+                <Text style={styles.minMaxLabel}>Max reported</Text>
+                <Text style={styles.minMaxValue}>{item.rawMax}</Text>
+              </View>
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -67,11 +95,23 @@ function ComparisonRow({ item, rank }) {
   );
 }
 
-export default function ReportUsageStatsCard({ title, stats, isLoading, isCohort = false }) {
+export default function ReportUsageStatsCard({
+  title,
+  stats,
+  isLoading,
+  isCohort = false,
+  isPinned = false,
+  onTogglePin,
+}) {
   if (isLoading) {
     return (
       <View style={styles.card}>
-        <Text style={styles.title}>{title}</Text>
+        <PinnableCardTitle
+          title={title}
+          isPinned={isPinned}
+          onTogglePin={onTogglePin}
+          titleStyle={styles.title}
+        />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="small" color={colors.primary} />
           <Text style={styles.loadingText}>Loading report stats...</Text>
@@ -83,7 +123,12 @@ export default function ReportUsageStatsCard({ title, stats, isLoading, isCohort
   if (!stats) {
     return (
       <View style={styles.card}>
-        <Text style={styles.title}>{title}</Text>
+        <PinnableCardTitle
+          title={title}
+          isPinned={isPinned}
+          onTogglePin={onTogglePin}
+          titleStyle={styles.title}
+        />
         <View style={styles.emptyContainer}>
           <Ionicons name="bar-chart-outline" size={36} color={colors.textTertiary} />
           <Text style={styles.emptyText}>No reports yet</Text>
@@ -97,10 +142,33 @@ export default function ReportUsageStatsCard({ title, stats, isLoading, isCohort
     ? stats.participantsWithReports ?? stats.totalReports
     : stats.uniqueReportingDays ?? 0;
   const secondaryLabel = isCohort ? 'Participants Reporting' : 'Reporting Days';
+  const phase2Reports = stats.phase2Reports || 0;
+  const totalReports = stats.totalReports || 0;
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>{title}</Text>
+      <PinnableCardTitle
+        title={title}
+        isPinned={isPinned}
+        onTogglePin={onTogglePin}
+        titleStyle={styles.title}
+      />
+
+      <View style={styles.phase2Box}>
+        <Text style={styles.phase2Title}>Submitted with Phase 2 enabled</Text>
+        <View style={styles.phase2Row}>
+          <Text style={styles.phase2Value}>{phase2Reports}</Text>
+          <Text style={styles.phase2Of}>of {totalReports} reports</Text>
+          <View style={styles.phase2PercentBadge}>
+            <Text style={styles.phase2PercentText}>
+              {formatPercent(phase2Reports, totalReports)}
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.phase2Hint}>
+          Count of reports that include annotations (only available when Phase 2 is on).
+        </Text>
+      </View>
 
       <View style={styles.summaryRow}>
         <View style={styles.summaryItem}>
@@ -171,14 +239,24 @@ export default function ReportUsageStatsCard({ title, stats, isLoading, isCohort
 
       <View style={styles.detailSection}>
         <Text style={styles.sectionHeading}>
-          {comparisons.length > 0 ? 'Breakdown by scale config' : 'Report details'}
+          {isCohort ? 'Average score by scale' : 'Breakdown by scale'}
         </Text>
+        {isCohort ? (
+          <Text style={styles.sectionHint}>
+            Normalized average across all reports from participants who used each scale config.
+          </Text>
+        ) : null}
 
         {comparisons.length === 0 ? (
           <Text style={styles.emptyInlineText}>No scorable reports yet</Text>
         ) : (
           comparisons.map((item, index) => (
-            <ComparisonRow key={item.key} item={item} rank={index + 1} />
+            <ComparisonRow
+              key={item.key}
+              item={item}
+              rank={index + 1}
+              isCohort={isCohort}
+            />
           ))
         )}
       </View>
@@ -201,6 +279,53 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.textPrimary,
     marginBottom: 16,
+  },
+  phase2Box: {
+    backgroundColor: colors.primaryLight,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 16,
+  },
+  phase2Title: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+    marginBottom: 8,
+  },
+  phase2Row: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    marginBottom: 8,
+  },
+  phase2Value: {
+    fontSize: 32,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  phase2Of: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.textSecondary,
+  },
+  phase2PercentBadge: {
+    marginLeft: 'auto',
+    backgroundColor: colors.white,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  phase2PercentText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  phase2Hint: {
+    fontSize: 12,
+    color: colors.textTertiary,
+    lineHeight: 16,
   },
   summaryRow: {
     flexDirection: 'row',
@@ -299,6 +424,12 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
     letterSpacing: 0.4,
   },
+  sectionHint: {
+    fontSize: 12,
+    color: colors.textTertiary,
+    marginBottom: 8,
+    lineHeight: 16,
+  },
   comparisonRow: {
     borderWidth: 1,
     borderColor: colors.borderLight,
@@ -352,6 +483,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.primary,
   },
+  avgScoreBlock: {
+    alignItems: 'flex-end',
+  },
+  avgScoreCaption: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.textTertiary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+    marginTop: 2,
+  },
   comparisonMeta: {
     fontSize: 12,
     color: colors.textTertiary,
@@ -361,6 +503,39 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textTertiary,
     marginTop: 2,
+  },
+  minMaxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    backgroundColor: colors.white,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  minMaxItem: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  minMaxDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: colors.borderLight,
+  },
+  minMaxLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: colors.textTertiary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+    marginBottom: 2,
+  },
+  minMaxValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: colors.textPrimary,
   },
   overallBarTrack: {
     height: 8,

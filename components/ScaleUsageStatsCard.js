@@ -1,8 +1,9 @@
-import React from 'react';
-import { StyleSheet, Text, View, ActivityIndicator } from 'react-native';
+import React, { useState } from 'react';
+import { StyleSheet, Text, View, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
 import { SCALE_REVIEW_QUESTION_META } from '../utils/scaleStats';
+import PinnableCardTitle from './PinnableCardTitle';
 
 const formatAverage = (average) => {
   if (average === null || average === undefined) return '—';
@@ -62,7 +63,10 @@ const formatCreatedDate = (dateString) => {
 };
 
 function ComparisonRow({ item, rank, bestScale, comparisonMode }) {
+  const [showParticipants, setShowParticipants] = useState(false);
   const deltaLabel = getDeltaLabel(item, bestScale);
+  const participants = Array.isArray(item.participants) ? item.participants : [];
+  const participantCount = item.participantCount ?? participants.length;
   const metaParts = [
     `${item.reviewCount} review${item.reviewCount === 1 ? '' : 's'}`,
   ];
@@ -104,6 +108,37 @@ function ComparisonRow({ item, rank, bestScale, comparisonMode }) {
               {deltaLabel}
             </Text>
           ) : null}
+
+          {comparisonMode === 'config' ? (
+            <TouchableOpacity
+              style={styles.participantsToggle}
+              onPress={() => setShowParticipants((prev) => !prev)}
+              disabled={participantCount === 0}
+              activeOpacity={participantCount === 0 ? 1 : 0.7}
+            >
+              <Ionicons name="people-outline" size={14} color={colors.primary} />
+              <Text style={styles.participantsToggleText}>
+                {participantCount} unique participant{participantCount === 1 ? '' : 's'}
+              </Text>
+              {participantCount > 0 ? (
+                <Ionicons
+                  name={showParticipants ? 'chevron-up' : 'chevron-down'}
+                  size={14}
+                  color={colors.textSecondary}
+                />
+              ) : null}
+            </TouchableOpacity>
+          ) : null}
+
+          {comparisonMode === 'config' && showParticipants && participantCount > 0 ? (
+            <View style={styles.participantsList}>
+              {participants.map((participant) => (
+                <Text key={participant.id} style={styles.participantName}>
+                  {participant.name}
+                </Text>
+              ))}
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -126,11 +161,35 @@ function ComparisonRow({ item, rank, bestScale, comparisonMode }) {
   );
 }
 
-export default function ScaleUsageStatsCard({ title, stats, isLoading }) {
+export default function ScaleUsageStatsCard({
+  title,
+  stats,
+  isLoading,
+  isPinned = false,
+  onTogglePin,
+}) {
+  const questionLegend = (
+    <View style={styles.questionLegend}>
+      <Text style={styles.questionLegendTitle}>Rating questions</Text>
+      {SCALE_REVIEW_QUESTION_META.map((meta) => (
+        <View key={meta.shortLabel} style={styles.questionLegendRow}>
+          <Text style={styles.questionLegendLabel}>{meta.shortLabel}</Text>
+          <Text style={styles.questionLegendText}>{meta.fullLabel}</Text>
+        </View>
+      ))}
+    </View>
+  );
+
   if (isLoading) {
     return (
       <View style={styles.card}>
-        <Text style={styles.title}>{title}</Text>
+        <PinnableCardTitle
+          title={title}
+          isPinned={isPinned}
+          onTogglePin={onTogglePin}
+          titleStyle={styles.title}
+        />
+        {questionLegend}
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="small" color={colors.primary} />
           <Text style={styles.loadingText}>Loading scale stats...</Text>
@@ -142,7 +201,13 @@ export default function ScaleUsageStatsCard({ title, stats, isLoading }) {
   if (!stats) {
     return (
       <View style={styles.card}>
-        <Text style={styles.title}>{title}</Text>
+        <PinnableCardTitle
+          title={title}
+          isPinned={isPinned}
+          onTogglePin={onTogglePin}
+          titleStyle={styles.title}
+        />
+        {questionLegend}
         <View style={styles.emptyContainer}>
           <Ionicons name="analytics-outline" size={36} color={colors.textTertiary} />
           <Text style={styles.emptyText}>No scales or reviews yet</Text>
@@ -157,12 +222,18 @@ export default function ScaleUsageStatsCard({ title, stats, isLoading }) {
     ? 'Compare scale configurations'
     : 'Compare this participant’s scales';
   const sectionHint = comparisonMode === 'config'
-    ? 'Grouped by max/step. Ranked by overall review average (1–5).'
+    ? 'Grouped by max/step. Ranked by overall review average (1–5). Tap unique participants to see names (based on currently visible participants).'
     : 'Each scale summarized and ranked by overall review average (1–5).';
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>{title}</Text>
+      <PinnableCardTitle
+        title={title}
+        isPinned={isPinned}
+        onTogglePin={onTogglePin}
+        titleStyle={styles.title}
+      />
+      {questionLegend}
 
       <View style={styles.summaryRow}>
         <View style={styles.summaryItem}>
@@ -232,6 +303,41 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.textPrimary,
     marginBottom: 16,
+  },
+  questionLegend: {
+    backgroundColor: colors.gray50,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  questionLegendTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+    marginBottom: 10,
+  },
+  questionLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 8,
+    gap: 10,
+  },
+  questionLegendLabel: {
+    width: 52,
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+    paddingTop: 1,
+  },
+  questionLegendText: {
+    flex: 1,
+    fontSize: 12,
+    color: colors.textSecondary,
+    lineHeight: 17,
   },
   summaryRow: {
     flexDirection: 'row',
@@ -373,6 +479,33 @@ const styles = StyleSheet.create({
   },
   deltaLabelTop: {
     color: colors.primaryDark,
+  },
+  participantsToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingVertical: 4,
+  },
+  participantsToggleText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.primary,
+  },
+  participantsList: {
+    marginTop: 6,
+    backgroundColor: colors.white,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  participantName: {
+    fontSize: 13,
+    color: colors.textPrimary,
+    paddingVertical: 3,
   },
   overallBarTrack: {
     height: 8,

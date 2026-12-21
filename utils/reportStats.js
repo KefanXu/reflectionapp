@@ -51,12 +51,13 @@ const sortDateStrings = (a, b) => {
   return a.localeCompare(b);
 };
 
-const createScaleBucket = ({ key, label, max, interval, isActive }) => ({
+const createScaleBucket = ({ key, label, max, interval, isActive, participantCount = 0 }) => ({
   key,
   label,
   max,
   interval,
   isActive: !!isActive,
+  participantCount,
   reportCount: 0,
   rawSum: 0,
   normalizedSum: 0,
@@ -71,6 +72,7 @@ const finalizeScaleBucket = (bucket) => ({
   max: bucket.max,
   interval: bucket.interval,
   isActive: bucket.isActive,
+  participantCount: bucket.participantCount || 0,
   reportCount: bucket.reportCount,
   avgRaw: bucket.reportCount > 0 ? roundStat(bucket.rawSum / bucket.reportCount) : null,
   avgNormalized: bucket.normalizedCount > 0
@@ -78,6 +80,10 @@ const finalizeScaleBucket = (bucket) => ({
     : null,
   rawMin: bucket.rawMin,
   rawMax: bucket.rawMax,
+  // Keep sums so cohort merge can re-aggregate accurately
+  rawSum: bucket.rawSum,
+  normalizedSum: bucket.normalizedSum,
+  normalizedCount: bucket.normalizedCount,
 });
 
 const addReportToBucket = (bucket, reportedValue, scaleMax) => {
@@ -101,15 +107,34 @@ const addReportToBucket = (bucket, reportedValue, scaleMax) => {
 };
 
 const mergeScaleBuckets = (target, source) => {
-  target.reportCount += source.reportCount || 0;
-  target.rawSum += source.rawSum || 0;
-  target.normalizedSum += source.normalizedSum || 0;
-  target.normalizedCount += source.normalizedCount || 0;
+  const reportCount = source.reportCount || 0;
+  if (reportCount <= 0 && !(source.rawSum || source.normalizedSum)) {
+    return;
+  }
 
-  if (source.rawMin !== null && (target.rawMin === null || source.rawMin < target.rawMin)) {
+  target.reportCount += reportCount;
+
+  // Prefer preserved sums; fall back to avg * count from finalized comparisons
+  if (source.rawSum != null) {
+    target.rawSum += source.rawSum;
+  } else if (source.avgRaw != null && reportCount > 0) {
+    target.rawSum += source.avgRaw * reportCount;
+  }
+
+  if (source.normalizedSum != null && source.normalizedCount != null) {
+    target.normalizedSum += source.normalizedSum;
+    target.normalizedCount += source.normalizedCount;
+  } else if (source.avgNormalized != null && reportCount > 0) {
+    target.normalizedSum += source.avgNormalized * reportCount;
+    target.normalizedCount += reportCount;
+  }
+
+  if (source.rawMin !== null && source.rawMin !== undefined
+    && (target.rawMin === null || source.rawMin < target.rawMin)) {
     target.rawMin = source.rawMin;
   }
-  if (source.rawMax !== null && (target.rawMax === null || source.rawMax > target.rawMax)) {
+  if (source.rawMax !== null && source.rawMax !== undefined
+    && (target.rawMax === null || source.rawMax > target.rawMax)) {
     target.rawMax = source.rawMax;
   }
 };
@@ -172,12 +197,18 @@ export const computeReportStats = (journals, scales) => {
   let withoutAnnotationCount = 0;
   let withAnnotationNormalizedSum = 0;
   let withoutAnnotationNormalizedSum = 0;
+  let phase2Reports = 0;
 
   for (const record of journalList) {
     if (record?.reportedValue == null) continue;
 
     totalReports += 1;
     const reportedValue = Number(record.reportedValue);
+
+    // Annotations are only available when the Phase 2 toggle is enabled.
+    if (hasAnnotationContent(record)) {
+      phase2Reports += 1;
+    }
 
     const dateKey = getCalendarDateKey(record?.journalDate);
     if (dateKey) {
@@ -234,11 +265,16 @@ export const computeReportStats = (journals, scales) => {
     : null;
 
   const scaleComparisons = sortScaleBuckets(
-    [...scaleBucketsByKey.values()].map(finalizeScaleBucket)
+    [...scaleBucketsByKey.values()].map((bucket) => {
+      // One participant contributed these reports
+      bucket.participantCount = bucket.reportCount > 0 ? 1 : 0;
+      return finalizeScaleBucket(bucket);
+    })
   );
 
   return {
     totalReports,
+    phase2Reports,
     uniqueReportingDays: dateKeys.size,
     avgNormalized: scorableCount > 0
       ? roundStat(scorableNormalizedSum / scorableCount)
@@ -272,6 +308,7 @@ export const mergeReportStats = (statsList) => {
   }
 
   let totalReports = 0;
+  let phase2Reports = 0;
   let participantsWithReports = 0;
   let scorableNormalizedSum = 0;
   let scorableCount = 0;
@@ -283,6 +320,7 @@ export const mergeReportStats = (statsList) => {
 
   for (const stats of validStats) {
     totalReports += stats.totalReports || 0;
+    phase2Reports += stats.phase2Reports || 0;
     if ((stats.totalReports || 0) > 0) {
       participantsWithReports += 1;
     }
@@ -309,7 +347,7 @@ export const mergeReportStats = (statsList) => {
       withoutAnnotationNormalizedSum += wo.avgNormalized * wo.count;
     }
 
-    // Merge scale comparisons by config
+    // Merge scale comparisons by config across participants
     (stats.scaleComparisons || []).forEach((comparison) => {
       const configKey = getConfigKey(comparison);
 
@@ -323,7 +361,11 @@ export const mergeReportStats = (statsList) => {
         }));
       }
 
-      mergeScaleBuckets(scaleBucketsByConfig.get(configKey), comparison);
+      const bucket = scaleBucketsByConfig.get(configKey);
+      if ((comparison.reportCount || 0) > 0) {
+        bucket.participantCount += comparison.participantCount || 1;
+      }
+      mergeScaleBuckets(bucket, comparison);
     });
   }
 
@@ -333,6 +375,7 @@ export const mergeReportStats = (statsList) => {
 
   return {
     totalReports,
+    phase2Reports,
     participantsWithReports,
     avgNormalized: scorableCount > 0
       ? roundStat(scorableNormalizedSum / scorableCount)
